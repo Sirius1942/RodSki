@@ -275,6 +275,15 @@ prompt 弹窗填 `accept:输入文本`，例如 `accept:加急` 表示输入「�
 - 动态页面优先使用视觉定位
 - 提高测试用例的健壮性
 
+**`vision` 兜底顺序（v11.13.0，E-7）**：同一元素同时写了 `vision` 与 `id` / `css` / `xpath` 等定位器时，先试非 `vision` 定位器（用本元素的 AutoWait 预算），超时或驱动都不支持后才用 `vision` 兜底（新开一个 AutoWait 预算）。不写 `priority` 时同样如此（不再做融合裁决）；只有显式把 `vision` 的 `priority` 写得比所有非 GUI 定位器都小，才按作者顺序先试 `vision`。详见 `CORE_DESIGN_CONSTRAINTS.md` §2.5.4。
+
+```xml
+<element name="loginBtn" type="web">
+    <location type="id">loginBtn</location>        <!-- 第一层 -->
+    <location type="vision">蓝色的登录按钮</location> <!-- 第二层兜底 -->
+</element>
+```
+
 ### 4.6 核心约束：元素名 = 数据表字段名
 
 ```
