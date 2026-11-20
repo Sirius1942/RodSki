@@ -80,6 +80,12 @@
     <xs:attribute name="load_requests" type="xs:nonNegativeInteger" use="optional"/>
     <xs:attribute name="load_failures" type="xs:nonNegativeInteger" use="optional"/>
     <xs:attribute name="load_p95_ms"   type="xs:nonNegativeInteger" use="optional"/>
+    <!-- v11.13.0 GUI Agent（SSPEC-001-D C-5）：judged_by=ai 表示结论由 gui-agent 判定；
+         ai_cause 为 gui-agent 归因（如 inconclusive / no_egress / model_error）；
+         agent_trace 为轨迹目录（相对结果目录，如 case/<rel>/gui_agent/<step-id>）。旧结果无这些属性仍合法 -->
+    <xs:attribute name="judged_by" type="JudgedByType" use="optional"/>
+    <xs:attribute name="ai_cause" type="xs:string" use="optional"/>
+    <xs:attribute name="agent_trace" type="xs:string" use="optional"/>
   </xs:complexType>
 
   <!-- 步骤集合类型 -->
@@ -103,7 +109,21 @@
     <xs:attribute name="execution_time" type="xs:string" use="optional"/>
     <xs:attribute name="error_message" type="xs:string" use="optional"/>
     <xs:attribute name="screenshot" type="xs:string" use="optional"/>
+    <!-- v11.13.0 GUI Agent（SSPEC-001-D C-5）：judged_by=ai 表示结论由 gui-agent 判定；
+         ai_cause 为 gui-agent 归因（如 inconclusive / no_egress / model_error）；
+         agent_trace 为轨迹目录（相对结果目录，如 case/<rel>/gui_agent/<step-id>）。旧结果无这些属性仍合法 -->
+    <xs:attribute name="judged_by" type="JudgedByType" use="optional"/>
+    <xs:attribute name="ai_cause" type="xs:string" use="optional"/>
+    <xs:attribute name="agent_trace" type="xs:string" use="optional"/>
   </xs:complexType>
+
+  <!-- v11.13.0：结论判定方 -->
+  <xs:simpleType name="JudgedByType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="rule"/>
+      <xs:enumeration value="ai"/>
+    </xs:restriction>
+  </xs:simpleType>
 
   <!-- business_call 结构化结果；StepType 下可选，旧结果无需该元素 -->
   <xs:complexType name="BusinessResultType">

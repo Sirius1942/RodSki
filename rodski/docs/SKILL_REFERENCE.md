@@ -1,7 +1,7 @@
 # Skill 参考文档
 
-**版本**: v11.10.0
-**日期**: 2026-10-22
+**版本**: v11.13.0
+**日期**: 2026-11-20
 **目标读者**: AI Agent
 
 > 本文是常用关键字的速查。关键字共 17 个（另有兼容项 `check`，等同 `verify`），完整清单与语义以 TEST_CASE_WRITING_GUIDE §3.6、§8 和 CORE_DESIGN_CONSTRAINTS §5 为准。
@@ -652,6 +652,31 @@ key 不存在会抛 `InvalidParameterError`。
 - `<scenario>` 内可使用 `<test_step>`、`<if>/<elif>/<else>`、`<loop>`；`<if>` 的作用域仅限当前 scenario 内部。
 - `depends` 第一版只支持同一 case 内的 scenario id。依赖 scenario 为 `FAIL` 或 `SKIP` 时，当前 scenario 标记为 `SKIP` 且内部步骤不执行。
 - scenario 不是独立 case；case 级预处理、后处理、截图、录制等仍按原 case 语义处理。
+
+### 6.3 `<gui_step>` 与 `<description>`（v11.13.0，GUI Agent）
+
+**用途**: 把一段自然语言任务交 rodski-gui-agent 执行并由 AI 判定。`<gui_step>` 不是关键字，不写 `action`；17 个关键字不变。
+
+```xml
+<!-- 混合：规则步骤 + AI 步骤 -->
+<test_case>
+  <test_step action="set" model="" data="user=admin"/>
+  <gui_step title="登录" timeout="90">用 ${user} 登录，看到首页后停止</gui_step>
+  <test_step action="verify" model="Home" data="V001"/>
+</test_case>
+
+<!-- 纯描述：test_case 为空，整条用例交 gui-agent -->
+<case execute="是" id="d1" title="登录后看到首页">
+  <description format="markdown">打开登录页，用 admin 登录，确认看到首页。</description>
+  <test_case/>
+</case>
+```
+
+**边界**:
+- 需要 `pip install "rodski[gui-agent]"`（Python ≥ 3.11）与 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`；未授权外发判 ERROR（`ai_cause=no_egress`）。
+- 结论映射：passed → PASS，failed → FAIL，error / 无法判断 → ERROR；结果 step 为 `action="gui_step" judged_by="ai"`。
+- 既有步骤又有描述时默认按步骤执行，`rodski run --by-description` 强制按描述。
+- 平台、允许的应用 / 按键、预算等写在 globalvalue `gui_agent` 组。详见 TEST_CASE_WRITING_GUIDE §18、CORE_DESIGN_CONSTRAINTS §25。
 
 ---
 

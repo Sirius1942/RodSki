@@ -59,6 +59,9 @@ def _is_perception_backend(cls: type) -> bool:
 #: 当用户未指定 backend 时的自动 fallback 顺序。
 DEFAULT_FALLBACK_ORDER: tuple = ("local", "remote")
 
+#: 只在显式指定（perception_backend / RODSKI_PERCEPTION_BACKEND）时使用的 backend。
+EXPLICIT_ONLY_BACKENDS: frozenset = frozenset({"gui_agent"})
+
 
 class PerceptionRegistry:
     """perception backend 的发现与实例化中心。
@@ -226,7 +229,8 @@ class PerceptionRegistry:
 
         # 2.5 fallback 顺序外但已注册的 backend 也尝试一下
         for name, cls_ in backends.items():
-            if name in DEFAULT_FALLBACK_ORDER:
+            # gui_agent 会把截图发给模型服务：只在显式指定时使用，不参与自动选择（v11.13.0）
+            if name in DEFAULT_FALLBACK_ORDER or name in EXPLICIT_ONLY_BACKENDS:
                 continue
             instance = cls._instantiate(cls_, config)
             if instance.is_available():

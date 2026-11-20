@@ -112,6 +112,8 @@
       <xs:enumeration value="ios"/>
       <xs:enumeration value="mobile"/>
       <xs:enumeration value="other"/>
+      <!-- v11.13.0：经 rodski-gui-agent I/O 通道驱动任意 GUI（定位器 vision / vision_bbox） -->
+      <xs:enumeration value="gui_agent"/>
     </xs:restriction>
   </xs:simpleType>
 

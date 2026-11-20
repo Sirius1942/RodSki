@@ -11,6 +11,26 @@ from openai import OpenAI
 logger = logging.getLogger(__name__)
 
 
+REVIEWER_API_KEY_ENVS = ("RODSKI_REVIEWER_API_KEY", "OPENAI_API_KEY")
+_PLACEHOLDER_KEYS = {"", "your-api-key-here"}
+
+
+def resolve_reviewer_api_key(config: Optional[Dict] = None) -> Optional[str]:
+    """v11.13.0（R0-1）：Key 只从环境变量取（RODSKI_REVIEWER_API_KEY → OPENAI_API_KEY）。
+
+    配置文件里的 ``api_key`` 仅作向后兼容：非占位值时使用并告警（请改用环境变量）。
+    """
+    for env in REVIEWER_API_KEY_ENVS:
+        value = (os.getenv(env) or "").strip()
+        if value:
+            return value
+    legacy = str((config or {}).get("api_key") or "").strip()
+    if legacy not in _PLACEHOLDER_KEYS:
+        logger.warning("reviewer 配置文件中写有明文 api_key，已弃用：请改用环境变量 RODSKI_REVIEWER_API_KEY")
+        return legacy
+    return None
+
+
 class LLMReviewer:
     """使用 LLM 审查测试结果的真实性"""
 
@@ -25,9 +45,7 @@ class LLMReviewer:
 
         # 仅在未提供 llm_client 时初始化直连 OpenAI 客户端
         if self._llm_client is None:
-            api_key = self.config.get('api_key')
-            if api_key == 'your-api-key-here':
-                api_key = os.getenv('OPENAI_API_KEY')
+            api_key = resolve_reviewer_api_key(self.config)
 
             self.client = OpenAI(
                 api_key=api_key,

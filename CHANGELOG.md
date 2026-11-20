@@ -1,6 +1,46 @@
 # Changelog
 
 
+## [11.13.0] - 2026-11-20
+
+### Added：GUI Agent 集成（REQ-018 / SSPEC-001-D，17 个关键字不变）
+
+- **用例描述** `<description format="markdown">`：写在 `<metadata>` 之后、`<pre_process>` 之前。`test_case` 可以为空，但用例必须有步骤或有描述。只有描述时整条用例交 rodski-gui-agent `run_task` 执行，`judged_by="ai"`；既有步骤又有描述时默认按步骤，`rodski run --by-description` 强制按描述。
+- **`<gui_step title timeout>`**：与 `<test_step>` 并列的步骤元素（不是关键字），可写在三个阶段与 `if` / `elif` / `else` / `loop` / `scenario` 内，正文支持 `${变量}`。结果 step 为 `action="gui_step" judged_by="ai"`。
+- **结论映射**：gui-agent `passed` → PASS、`failed` → FAIL、`error`（含 inconclusive）→ ERROR；ERROR 不受 `expect_fail` 反转，`GuiAgentError` 不重试。
+- **`result.xsd`**：`<result>` 与 `<step>` 新增可选属性 `judged_by`（rule / ai）、`ai_cause`、`agent_trace`。旧结果仍合法。
+- **轨迹**：`case/<用例文件相对路径>/gui_agent/<case_id>-<阶段>-<序号>/`（描述模式 `<case_id>-description`）；globalvalue `gui_agent.keep_trace` = `failed`（默认，只保留不通过步骤）/ `all` / `none`。
+- **globalvalue `gui_agent` 组** 转为 gui-agent policy：`platform`、`serial`、`allowed_apps`、`allowed_hosts`、`allowed_keys`、`max_steps` / `max_seconds` / `max_model_calls` / `max_invalid_actions`、`require_launch_window`、`policy_file`、`keep_trace`、`perception_backend`。未知变量、非法值在启动驱动前报错。
+- **截图外发授权**：只有 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1` 时才调用 gui-agent；否则直接判 ERROR（`ai_cause=no_egress`），不截图、不外发。
+- **`driver_type="gui_agent"`**：`model.xsd`、`DriverFactory`、`ModelParser`、能力解析均已登记。新驱动 `drivers/gui_agent_driver.py` 经 gui-agent I/O 通道截图、点击、输入、按键、启动应用；定位器支持 `vision` / `vision_bbox`。
+- **感知后端 `gui_agent`**：`vision/backends/gui_agent_backend.py`，经 entry point `rodski.perception_backends` 登记；只在显式指定 `perception_backend=gui_agent`（顶层、`DefaultValue` 或 `gui_agent` 组，或 `RODSKI_PERCEPTION_BACKEND`）时使用，不参与自动选择。
+- **执行能力**：模型 `driver_type=gui_agent`、用例含 `<gui_step>` 或按描述执行、`perception_backend=gui_agent` 时，用例需要 `gui-<os>` 能力（默认 `gui-linux`）。
+- **可选依赖**：`pip install "rodski[gui-agent]"` = `rodski-gui-agent>=0.3,<0.4`（需要 Python ≥ 3.11）。未安装时相关步骤 ERROR（`ai_cause=config`），信息含安装提示。
+
+### Changed：多定位器中 vision 改为兜底（E-7，DEC-20261120-3）
+
+同一元素同时有 `vision` 与其他定位器（`id` / `css` / `xpath` / `text` / `ocr` / `vision_image` / `vision_bbox` …）时，先试其他定位器，超时或驱动都不支持后再用 `vision`，第二层新开一个 AutoWait 预算。**不写 `priority` 且混有 `vision` 与非视觉定位器时，不再做融合裁决**，改为上述两层；全是视觉类定位器时仍为融合裁决；显式 `priority` 把 `vision` 排在所有非 GUI 定位器之前时，仍按作者顺序。
+
+### Changed：ERROR 计入退出码
+
+用例状态为 ERROR 时，`rodski run` 退出码为 1（此前只看 FAIL）；文本汇总显示"异常"数，`--output` JSON 的 `summary` 增加 `errors`。退出码仍只有 0 / 1。
+
+### Changed：未知 `driver_type` 加载即报错
+
+模型的 `driver_type` 不在可选值内时，加载模型报 `ModelParseError` 并列出可选值（此前静默按默认驱动处理）。
+
+### Changed：`perception_backend` 可写在 globalvalue 组内
+
+`perception_backend` 依次取 global_vars 顶层 → `DefaultValue` 组 → `gui_agent` 组（此前只读顶层键，`globalvalue.xml` 无法配置）。
+
+### Security：评审配置不再含明文 Key（R0-1）
+
+`config/reviewer_config.yaml` 的 `api_key` 置空，LLM 评审改为依次读取环境变量 `RODSKI_REVIEWER_API_KEY`、`OPENAI_API_KEY`；配置文件中仍写有非占位值时可用，但会告警。此前提交过的 Key 仍在 git 历史中，需轮换。
+
+### Fixed
+
+- `KeywordEngine._auto_wait_ms` 在未设置 `_global_vars` 的引擎上抛 `AttributeError`（`test_get_selector_mode` 在 11.12.0 即失败），现按未配置处理（默认 AutoWait）。
+
 ## [11.12.0] - 2026-11-07
 
 ### Added：run 外部脚本可设置超时，失败 / 超时时带出脚本输出

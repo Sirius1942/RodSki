@@ -10,7 +10,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rodski"
-version = "11.12.0"
+version = "11.13.0"
 description = "RodSki 关键字驱动自动化测试框架 (DEV-ONLY, see root pyproject.toml)"
 requires-python = ">=3.8"
 
@@ -18,9 +18,15 @@ requires-python = ">=3.8"
 # 与根 pyproject.toml 保持一致；详见 §2.6.6
 perception = ["rodski-perception>=0.2.0"]
 load = ["locust>=2.28.0,<3.0"]
+# v11.13.0 GUI Agent（gui_step / 用例描述 / driver_type=gui_agent / perception_backend=gui_agent）。
+# rodski-gui-agent 需要 Python >= 3.11；在 3.8~3.10 上安装此 extra 会失败；未安装时相关用例判 ERROR 并提示安装。
+gui-agent = ["rodski-gui-agent>=0.3,<0.4"]
 
 [project.scripts]
 rodski = "rodski_cli:main"
+
+[project.entry-points."rodski.perception_backends"]
+gui_agent = "vision.backends.gui_agent_backend:GuiAgentPerceptionBackend"
 
 [tool.setuptools.packages.find]
 where = ["."]

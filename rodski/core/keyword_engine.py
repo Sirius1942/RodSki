@@ -46,7 +46,8 @@ from .model_parser import (
 )
 from .runtime_context import RuntimeContext
 from . import auto_wait as _aw
-from .auto_wait import AutoWaitConfigError, Deadline, ElementWaitTimeoutError
+from .auto_wait import AutoWaitConfigError, Deadline, ElementWaitTimeoutError, LocatorsUnsupportedError
+from .gui_agent_bridge import GuiAgentError, is_gui_error
 
 logger = logging.getLogger("rodski")
 
@@ -346,7 +347,7 @@ class KeywordEngine:
 
     # ── 驱动自动路由 ──────────────────────────────────────────────
 
-    NON_WEB_DRIVER_TYPES = {"macos", "windows", "other", "android", "ios"}
+    NON_WEB_DRIVER_TYPES = {"macos", "windows", "other", "android", "ios", "gui_agent"}
     DESKTOP_DRIVER_TYPES = NON_WEB_DRIVER_TYPES  # 向后兼容别名
 
     def _get_driver_for_type(self, driver_type: str) -> BaseDriver:
@@ -416,6 +417,18 @@ class KeywordEngine:
             logger.info(f"直接创建移动端驱动: {driver_type}")
             self._notify_mobile_driver_created(driver_type, mobile_driver)
             return mobile_driver
+
+        # v11.13.0: gui_agent → GuiAgentDriver（平台 / 设备取 globalvalue gui_agent 组）
+        if driver_type == "gui_agent":
+            try:
+                from ..drivers.gui_agent_driver import GuiAgentDriver
+            except ImportError:
+                from rodski.drivers.gui_agent_driver import GuiAgentDriver
+            gui_driver = GuiAgentDriver(global_vars=self._global_vars)
+            self._desktop_drivers[driver_type] = gui_driver
+            logger.info(f"创建 gui_agent 驱动: platform={gui_driver.platform}")
+            self._notify_mobile_driver_created(driver_type, gui_driver)
+            return gui_driver
 
         # 尝试通过 driver_factory 创建桌面驱动
         if self._driver_factory:
@@ -630,6 +643,11 @@ class KeywordEngine:
                     logger.error(f"❌ {e.message}")
                     raise
 
+                except GuiAgentError as e:
+                    # v11.13.0：gui-agent 结论 / 未授权外发 / 配置错误不重试（重试会重复外发截图）
+                    logger.error(f"❌ gui-agent: {e}")
+                    raise
+
                 except DriverError as e:
                     # 驱动错误：若期间出现了未预期弹窗，弹窗才是根因
                     self._raise_on_unexpected_dialog(keyword)
@@ -642,6 +660,9 @@ class KeywordEngine:
                     break
 
                 except RuntimeError as e:
+                    if is_gui_error(e):  # 另一份模块实例加载的 GuiAgentError（同上，不重试）
+                        logger.error(f"❌ gui-agent: {e}")
+                        raise
                     last_error = e
                     # 检查是否为严重错误
                     if is_critical_error(e):
@@ -745,7 +766,7 @@ class KeywordEngine:
     def _auto_wait_ms(self) -> float:
         """DefaultValue.AutoWait（毫秒；不设置默认 10000，0 = 不自动等待）；非法 / 旧键 VerifyTimeout → InvalidParameterError。"""
         try:
-            return _aw.resolve_auto_wait_ms(self._global_vars)
+            return _aw.resolve_auto_wait_ms(getattr(self, "_global_vars", None) or {})
         except AutoWaitConfigError as e:
             raise InvalidParameterError(keyword="(config)", param_name=e.param_name, reason=e.message)
 
@@ -841,7 +862,7 @@ class KeywordEngine:
 
     def _raw_locator_driver(self):
         """无 model 的元素步骤（clear / upload_file / get 选择器模式）所用驱动：最近一次 UI 步骤的驱动。"""
-        dtype = self._last_ui_driver_type
+        dtype = getattr(self, "_last_ui_driver_type", None)
         if dtype and dtype in self._desktop_drivers:
             return self._desktop_drivers[dtype]
         return self.driver
@@ -887,13 +908,66 @@ class KeywordEngine:
                 raise ElementNotFoundError(f"{self._describe_location(loc)} 读取不到文本")
             return ("ok", text)
 
-        _, (_, text) = _aw.run_element(
+        _, (_, text) = self._run_element_layered(
             qualified, candidates,
             probe=lambda loc: self._probe_location(target_driver, loc),
-            act=act, deadline=self._new_deadline(), describe=self._describe_location,
-            interval_s=_aw.poll_interval_for(l["type"] for l in candidates),
+            act=act, deadline=self._new_deadline(),
         )
         return text
+
+    #: E-7：GUI Agent 定位器（看图）。同一元素的其余定位器先试，全部失败后才用它兜底。
+    GUI_LOCATOR_TYPES = frozenset({"vision"})
+
+    def _run_element_layered(self, element: str, candidates: List[Dict[str, Any]], *, probe, act,
+                             deadline: Deadline):
+        """v11.13.0 E-7：先非 GUI 定位器（原 priority 顺序，用 ``deadline``），
+        超时或全部不支持后再用 GUI 定位器（vision）兜底，第二层新开一个 AutoWait 预算。
+
+        只有一层（全是非 GUI 或全是 GUI）时与 11.12.0 行为一致。
+        作者显式写了 ``priority`` 且把 GUI 定位器排在所有非 GUI 定位器之前时，尊重显式顺序（不分层）。
+        """
+        primary = [c for c in candidates if c.get("type") not in self.GUI_LOCATOR_TYPES]
+        fallback = [c for c in candidates if c.get("type") in self.GUI_LOCATOR_TYPES]
+        if primary and fallback and self._gui_explicitly_first(primary, fallback):
+            primary, fallback = [], candidates
+        if not primary or not fallback:
+            return _aw.run_element(
+                element, candidates, probe=probe, act=act, deadline=deadline,
+                describe=self._describe_location,
+                interval_s=_aw.poll_interval_for(c["type"] for c in candidates),
+            )
+        try:
+            return _aw.run_element(
+                element, primary, probe=probe, act=act, deadline=deadline,
+                describe=self._describe_location,
+                interval_s=_aw.poll_interval_for(c["type"] for c in primary),
+            )
+        except (ElementWaitTimeoutError, LocatorsUnsupportedError) as first:
+            logger.warning(f"{element}: 非 GUI 定位器未命中，改用 GUI Agent 定位兜底"
+                           f"（{', '.join(self._describe_location(c) for c in fallback)}）；"
+                           f"第一层: {getattr(first, 'message', None) or first}")
+        return _aw.run_element(
+            element, fallback, probe=probe, act=act, deadline=self._new_deadline(),
+            describe=self._describe_location,
+            interval_s=_aw.poll_interval_for(c["type"] for c in fallback),
+        )
+
+    @classmethod
+    def _fused_as_layered(cls, locations: List[Dict[str, Any]]) -> bool:
+        """E-7：未写 priority（融合模式）但混有非视觉定位器（id / css / xpath / text …）与 vision 时，
+        不做融合裁决，改为分层：先非 GUI 定位器（文档顺序），再 vision 兜底。"""
+        try:
+            from .model_parser import VISION_LOCATOR_TYPES
+        except ImportError:  # pragma: no cover
+            from core.model_parser import VISION_LOCATOR_TYPES  # type: ignore
+        types = {loc.get("type") for loc in locations}
+        return bool(types & cls.GUI_LOCATOR_TYPES) and bool(types - VISION_LOCATOR_TYPES)
+
+    @staticmethod
+    def _gui_explicitly_first(primary: List[Dict[str, Any]], fallback: List[Dict[str, Any]]) -> bool:
+        """GUI 定位器带显式 priority，且其最小值小于全部非 GUI 定位器的 priority。"""
+        explicit = [c.get("priority", 1) for c in fallback if c.get("_has_priority")]
+        return bool(explicit) and min(explicit) < min(c.get("priority", 1) for c in primary)
 
     def _wait_and_act_raw(self, target_driver, locator: str, action, element: Optional[str] = None):
         """单定位器元素步骤（clear / upload_file / 单字段 type）：probe 轮询，命中后 action(timeout_ms)。"""
@@ -1082,7 +1156,7 @@ class KeywordEngine:
                 locations = [{"type": loc_type, "value": loc_value, "priority": 1}]
 
         # 融合裁决模式：多 hint 并行，由 perception backend 共识裁决（每轮新截图）
-        if locator_mode == "fused" and len(locations) > 1:
+        if locator_mode == "fused" and len(locations) > 1 and not self._fused_as_layered(locations):
             _, bbox = _aw.run_element(
                 element_name, [locations],
                 probe=lambda locs: self._try_fused_locators(locs, element_info, driver=driver),
@@ -1093,12 +1167,10 @@ class KeywordEngine:
             return bbox
 
         sorted_locations = sorted(locations, key=lambda x: x.get("priority", 1))
-        loc, bbox = _aw.run_element(
+        loc, bbox = self._run_element_layered(
             element_name, sorted_locations,
             probe=lambda l: self._locate_bbox_once(driver, l),
             act=lambda _l, hit, _d: hit, deadline=deadline,
-            describe=self._describe_location,
-            interval_s=_aw.poll_interval_for(l["type"] for l in sorted_locations),
         )
         logger.info(f"定位成功: {self._describe_location(loc)}")
         return bbox
@@ -1125,7 +1197,7 @@ class KeywordEngine:
             from vision.registry import PerceptionRegistry  # type: ignore
 
         registry = PerceptionRegistry()
-        backend = registry.get_backend()
+        backend = registry.get_backend(self._perception_config())
         if backend is None or not backend.is_available():
             raise PerceptionUnavailableError()
 
@@ -1250,7 +1322,15 @@ class KeywordEngine:
 
         本方法**不吞** ``PerceptionUnavailableError``——遵循 v7.1.0 §2.6.8
         错误处理契约。
+
+        v11.13.0：目标驱动自带看图定位（GuiAgentDriver.locate_vision）时直接用驱动的，
+        坐标即该驱动的截图像素坐标。
         """
+        own_locator = getattr(driver, "locate_vision", None) if driver is not None else None
+        if callable(own_locator):
+            element_type = loc.get("element_type") or loc.get("type_hint")
+            bbox = own_locator(description, element_type=element_type)
+            return tuple(bbox) if bbox else None
         try:
             from ..vision.perception_interface import (
                 PerceptionUnavailableError,
@@ -1264,14 +1344,7 @@ class KeywordEngine:
 
         # 1. 组装 backend 配置：global_vars 中可携带 perception_backend /
         #    perception_model / ollama_host 等键
-        cfg: Dict[str, Any] = {}
-        if self._global_vars:
-            for key in (
-                "perception_backend", "perception_model",
-                "ollama_host", "perception_server",
-            ):
-                if key in self._global_vars:
-                    cfg[key] = self._global_vars[key]
+        cfg = self._perception_config()
 
         # 2. 取 backend（PerceptionUnavailableError 会自然抛出）
         backend = PerceptionRegistry.get_backend(cfg)
@@ -1300,6 +1373,34 @@ class KeywordEngine:
         bbox = tuple(result.bbox)  # type: ignore[assignment]
         # 同 vision_image：DPR 校正使 click/type_text 直接可用
         return self._scale_bbox_to_viewport(bbox, screenshot_path, driver=driver)
+
+    _PERCEPTION_KEYS = ("perception_model", "ollama_host", "perception_server")
+
+    def _perception_config(self) -> Dict[str, Any]:
+        """perception backend 配置（v11.13.0）。
+
+        ``perception_backend`` 依次取 global_vars 顶层（旧写法）→ DefaultValue → gui_agent 组；
+        都没有时交给 registry（环境变量 RODSKI_PERCEPTION_BACKEND / 默认顺序）。
+        选中 gui_agent 时先检查截图外发授权与 SDK（未授权 → ERROR no_egress，不截图不外发）。
+        """
+        from . import gui_agent_bridge as _gb
+        gv = getattr(self, "_global_vars", None) or {}
+        cfg: Dict[str, Any] = {}
+        backend_name = _gb.resolve_perception_backend(gv)
+        if backend_name:
+            cfg["perception_backend"] = backend_name
+        default_group = gv.get("DefaultValue") if isinstance(gv.get("DefaultValue"), dict) else {}
+        for key in self._PERCEPTION_KEYS:
+            if key in gv:
+                cfg[key] = gv[key]
+            elif key in default_group:
+                cfg[key] = default_group[key]
+        effective = backend_name or os.getenv("RODSKI_PERCEPTION_BACKEND")
+        if effective == _gb.BACKEND_NAME:
+            _gb.require_egress("vision 定位（perception_backend=gui_agent）")
+            _gb.import_sdk()
+            cfg["global_vars"] = gv
+        return cfg
 
     def _scale_bbox_to_viewport(
         self,
@@ -1903,7 +2004,7 @@ class KeywordEngine:
             deadline = self._new_deadline()
 
             # 融合裁决模式：每轮新截图做一次 locate_fused，命中后坐标动作
-            if locator_mode == "fused" and len(locations) > 1:
+            if locator_mode == "fused" and len(locations) > 1 and not self._fused_as_layered(locations):
                 _, op = _aw.run_element(
                     qualified, [locations],
                     probe=lambda locs: self._try_fused_locators(locs, element_info, driver=target_driver),
@@ -1916,13 +2017,11 @@ class KeywordEngine:
                 continue
 
             sorted_locations = sorted(locations, key=lambda x: x.get("priority", 1))
-            hit_loc, op = _aw.run_element(
+            hit_loc, op = self._run_element_layered(
                 qualified, sorted_locations,
                 probe=lambda loc: self._probe_location(target_driver, loc),
                 act=lambda loc, hit, dl: self._act_on_location(target_driver, loc, hit, value, element_name, dl),
                 deadline=deadline,
-                describe=self._describe_location,
-                interval_s=_aw.poll_interval_for(l["type"] for l in sorted_locations),
             )
             logger.debug(f"  ↳ 定位器 {self._describe_location(hit_loc)} 成功 (priority={hit_loc.get('priority', 1)})")
             operations.append(op)

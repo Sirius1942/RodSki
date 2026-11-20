@@ -110,7 +110,7 @@ def _needs_browser(case_path: Path, model_path: Optional[Path] = None) -> bool:
                     continue
                 model_name = (step.get("model") or "").strip()
                 driver_type = model_driver_types.get(model_name, "web") if model_name else "web"
-                if driver_type in {"android", "ios", "mobile", "interface", "database"}:
+                if driver_type in {"android", "ios", "mobile", "interface", "database", "gui_agent"}:
                     continue
                 if action == "launch" and driver_type in {"windows", "macos", "other"}:
                     continue
@@ -141,6 +141,10 @@ def setup_parser(subparsers):
     parser.add_argument("--verbose", action="store_true", help="详细输出模式")
     parser.add_argument("--dry-run", action="store_true", dest="dry_run",
                         help="验证用例但不实际执行")
+    parser.add_argument("--by-description", action="store_true", dest="by_description",
+                        help="v11.13.0：有 <description> 的用例一律按描述交给 gui-agent 执行（忽略其步骤），"
+                             "结果 judged_by=ai；需 pip install \"rodski[gui-agent]\" 与 "
+                             "GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1")
     parser.add_argument("--output", help="报告输出路径")
     parser.add_argument("--output-format", choices=["text", "json"],
                         default="text", help="输出格式 (默认: text)")
@@ -1358,6 +1362,7 @@ def _handle_execute(case_path: Path, module_dir: Path, args, plan_path: Optional
             diagnosis_engine=DiagnosisEngine(),
             debug_session=debug_session if debug_enabled else None,
         )
+        executor.by_description = bool(getattr(args, "by_description", False))
         executor.roam_enabled = bool(getattr(args, "roam", False))
         executor.roam_mode = getattr(args, "roam_mode", None) or "batch_just_passed"
         executor.roam_case_id = getattr(args, "roam_case_id", None)
@@ -1414,6 +1419,7 @@ def _handle_execute(case_path: Path, module_dir: Path, args, plan_path: Optional
             _total = len(results)
             _passed = sum(1 for r in results if r.get('status', '').upper() == 'PASS')
             _failed = sum(1 for r in results if r.get('status', '').upper() == 'FAIL')
+            _errors = sum(1 for r in results if r.get('status', '').upper() == 'ERROR')
             run_external_hook(
                 "on_run_end",
                 {
@@ -1422,11 +1428,12 @@ def _handle_execute(case_path: Path, module_dir: Path, args, plan_path: Optional
                     "total": _total,
                     "passed": _passed,
                     "failed": _failed,
+                    "errors": _errors,
                     "skipped": sum(
                         1 for r in results if r.get('status', '').upper() == 'SKIP'
                     ),
                     "duration": duration,
-                    "status": "passed" if _failed == 0 else "failed",
+                    "status": "passed" if _failed + _errors == 0 else "failed",
                     "compliance": getattr(
                         args, "_compliance_audit", _default_compliance_audit()
                     ),
@@ -1460,14 +1467,16 @@ def _handle_execute(case_path: Path, module_dir: Path, args, plan_path: Optional
         total = len(results)
         passed = sum(1 for r in results if r.get('status', '').upper() == 'PASS')
         failed = sum(1 for r in results if r.get('status', '').upper() == 'FAIL')
+        errors = sum(1 for r in results if r.get('status', '').upper() == 'ERROR')
         skipped = sum(1 for r in results if r.get('status', '').upper() == 'SKIP')
 
-        print(f"执行完成: {passed}/{total} 通过, {failed} 失败" + (f", {skipped} 跳过" if skipped else ""))
+        print(f"执行完成: {passed}/{total} 通过, {failed} 失败" + (f", {errors} 异常" if errors else "")
+              + (f", {skipped} 跳过" if skipped else ""))
 
-        if failed > 0:
+        if failed + errors > 0:
             print(f"\n失败用例:")
             for r in results:
-                if r.get('status', '').upper() == 'FAIL':
+                if r.get('status', '').upper() in ('FAIL', 'ERROR'):
                     print(f"  - {r.get('case_id')}: {r.get('error', '未知错误')}")
 
         if args.output:
@@ -1475,7 +1484,7 @@ def _handle_execute(case_path: Path, module_dir: Path, args, plan_path: Optional
             output_path = Path(args.output)
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(json.dumps({
-                "summary": {"total": total, "passed": passed, "failed": failed},
+                "summary": {"total": total, "passed": passed, "failed": failed, "errors": errors},
                 "results": results,
             }, indent=2, ensure_ascii=False))
             print(f"报告已保存: {args.output}")
@@ -1492,7 +1501,8 @@ def _handle_execute(case_path: Path, module_dir: Path, args, plan_path: Optional
                                       output_dir=str(run_dir) if run_dir else None,
                                       run_meta=run_meta if isinstance(run_meta, dict) else None)
 
-        return 0 if failed == 0 else 1
+        # v11.13.0：ERROR（如 gui-agent 无法给出结论）与 FAIL 一样计入退出码（退出码只有 0 / 1）
+        return 0 if failed + errors == 0 else 1
 
     except Exception as e:
         if output_format == "json":
@@ -1538,7 +1548,7 @@ def _write_junit_report(run_dir, output_format: str = "text") -> Optional[Path]:
 
 
 # 不能并行的场景：移动端 / 桌面端驱动共享一台设备或一块屏幕（多设备走 rodski queue）
-_PARALLEL_UNSUPPORTED_DRIVERS = {"android", "ios", "mobile", "windows", "macos", "other"}
+_PARALLEL_UNSUPPORTED_DRIVERS = {"android", "ios", "mobile", "windows", "macos", "other", "gui_agent"}
 
 
 def _plan_parallel(case_path: Path, module_dir: Path, args, plan_path: Optional[Path] = None):
@@ -1577,6 +1587,9 @@ def _plan_parallel(case_path: Path, module_dir: Path, args, plan_path: Optional[
             continue
         if "app://android/" in text or "app://ios/" in text:
             return [], f"{t['case_file']} 是移动端 App 用例，--workers 只作用于 Web / 接口 / DB 用例"
+        if "<gui_step" in text or "<description" in text:
+            # v11.13.0：gui-agent 操作整块屏幕，同机不能并发
+            return [], f"{t['case_file']} 含 gui-agent 步骤（<gui_step> / <description>），--workers 只作用于 Web / 接口 / DB 用例"
     if len(tasks) <= 1:
         return tasks, "只有 1 个用例文件，调度单位是用例文件"
     return tasks, None
@@ -1686,6 +1699,7 @@ def _handle_parallel_execute(case_path: Path, module_dir: Path, args, workers: i
         "plan_path": str(plan_path) if plan_path else None,
         "selector_filters": selector_filters or {},
         "data_id_filters": _data_id_filters(args),
+        "by_description": bool(getattr(args, "by_description", False)),
         "on_case_failure_specs": hooks_cfg.get("on_case_failure"),
         "hook_context": getattr(args, "_hook_context", {}) or {},
     }, default=str))
@@ -1737,6 +1751,7 @@ def _handle_parallel_execute(case_path: Path, module_dir: Path, args, workers: i
     total = len(results)
     passed = sum(1 for r in results if str(r.get("status", "")).upper() == "PASS")
     failed = sum(1 for r in results if str(r.get("status", "")).upper() == "FAIL")
+    errors = sum(1 for r in results if str(r.get("status", "")).upper() == "ERROR")
     skipped = sum(1 for r in results if str(r.get("status", "")).upper() == "SKIP")
 
     if hooks_cfg.get("on_run_end"):
@@ -1747,8 +1762,8 @@ def _handle_parallel_execute(case_path: Path, module_dir: Path, args, workers: i
         run_external_hook("on_run_end", {
             **getattr(args, "_hook_context", {}),
             "case_path": str(case_path), "total": total, "passed": passed, "failed": failed,
-            "skipped": skipped, "duration": duration,
-            "status": "passed" if failed == 0 else "failed",
+            "errors": errors, "skipped": skipped, "duration": duration,
+            "status": "passed" if failed + errors == 0 else "failed",
             "compliance": getattr(args, "_compliance_audit", _default_compliance_audit()),
         }, hooks_cfg["on_run_end"])
 
@@ -1762,19 +1777,20 @@ def _handle_parallel_execute(case_path: Path, module_dir: Path, args, workers: i
         return output["exit_code"]
 
     print("-" * 60)
-    print(f"执行完成: {passed}/{total} 通过, {failed} 失败" + (f", {skipped} 跳过" if skipped else "")
+    print(f"执行完成: {passed}/{total} 通过, {failed} 失败" + (f", {errors} 异常" if errors else "")
+          + (f", {skipped} 跳过" if skipped else "")
           + f"（--workers {n_workers}，耗时 {duration:.1f}s）")
-    if failed > 0:
+    if failed + errors > 0:
         print("\n失败用例:")
         for r in results:
-            if str(r.get("status", "")).upper() == "FAIL":
+            if str(r.get("status", "")).upper() in ("FAIL", "ERROR"):
                 print(f"  - {r.get('case_file', '')}::{r.get('case_id')}: {r.get('error', '未知错误')}")
 
     if getattr(args, "output", None):
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(json.dumps({
-            "summary": {"total": total, "passed": passed, "failed": failed},
+            "summary": {"total": total, "passed": passed, "failed": failed, "errors": errors},
             "results": results,
         }, indent=2, ensure_ascii=False))
         print(f"报告已保存: {args.output}")
@@ -1783,7 +1799,7 @@ def _handle_parallel_execute(case_path: Path, module_dir: Path, args, workers: i
         _generate_post_run_report(results, total, passed, failed, duration, None, output_dir=str(run_dir),
                                   run_meta=writer.run_meta)
 
-    return 0 if failed == 0 else 1
+    return 0 if failed + errors == 0 else 1
 
 
 def _export_trace(executor, output_format="text"):
