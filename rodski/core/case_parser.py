@@ -2,7 +2,9 @@
 
 从 case/*.xml 解析测试用例。每个 <case> 含：
   pre_process（可选）→ test_case（必选，且恰有一个容器）→ post_process（可选）
-各阶段内为多个 <test_step>。
+各阶段内为多个 <test_step> / <business_call> / <gui_step>（v11.13.0）。
+v11.13.0：<case> 可带 <description format="markdown">；test_case 可以没有步骤，
+但"有步骤或有描述"二者至少其一。
 
 XML 格式参见 schemas/case.xsd。
 """
@@ -12,7 +14,7 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional
 
 from .case_discovery import discover_case_files, resolve_module_dir, relative_case_file
-from .exceptions import DuplicateCaseIdInFileError, RoamUnsupportedCaseError
+from .exceptions import CaseParseError, DuplicateCaseIdInFileError, RoamUnsupportedCaseError
 from .xml_schema_validator import RodskiXmlValidator
 
 logger = logging.getLogger("rodski")
@@ -93,6 +95,17 @@ class CaseParser:
                     component_type=component_type,
                 )
 
+            # v11.13.0：test_case 可以没有步骤，但必须"有步骤或有描述"（校验先于副作用；
+            # 与 XSD 一样对 execute="否" 的用例也生效）
+            description_doc = self._parse_description(case_node.find('description'))
+            test_case_node = case_node.find('test_case')
+            if description_doc is None and (test_case_node is None or len(list(test_case_node)) == 0):
+                raise CaseParseError(
+                    f"用例 {case_id} 的 test_case 没有步骤，也没有 <description>：二者至少要有一个",
+                    case_file=case_file,
+                    case_id=case_id,
+                )
+
             execute = case_node.get('execute', '否').strip()
             if execute != '是':
                 continue
@@ -122,6 +135,8 @@ class CaseParser:
                 'priority': (case_node.get('priority') or '').strip(),
                 'step_wait': step_wait_ms,
                 'metadata': self._parse_metadata(case_node.find('metadata')),
+                # v11.13.0：<description format="markdown"> 元素（None 表示没有）
+                'description_doc': description_doc,
                 'pre_process': pre_process_steps,
                 'test_case': test_case_steps,
                 'post_process': post_process_steps,
@@ -213,6 +228,9 @@ class CaseParser:
             elif el.tag == 'business_call':
                 steps.append(CaseParser._parse_business_call_element(el))
                 i += 1
+            elif el.tag == 'gui_step':
+                steps.append(CaseParser._parse_gui_step_element(el))
+                i += 1
             elif el.tag == 'if':
                 if_block = CaseParser._parse_if_element(el, depth=1)
                 # 收集紧跟的 elif / else 元素
@@ -286,6 +304,29 @@ class CaseParser:
         }
 
     @staticmethod
+    def _parse_gui_step_element(el: ET.Element) -> Dict[str, Any]:
+        """解析 gui_step 步骤元素（v11.13.0）：正文为交给 gui-agent 的自然语言任务。"""
+        step: Dict[str, Any] = {
+            'type': 'gui_step',
+            'title': str(el.get('title', '') or '').strip(),
+            'text': (el.text or '').strip(),
+        }
+        timeout = str(el.get('timeout', '') or '').strip()
+        if timeout:
+            step['timeout'] = timeout
+        return step
+
+    @staticmethod
+    def _parse_description(node: Optional[ET.Element]) -> Optional[Dict[str, str]]:
+        """解析 case/description 元素（v11.13.0）；正文为空视为没有描述。"""
+        if node is None:
+            return None
+        text = (node.text or '').strip()
+        if not text:
+            return None
+        return {'format': str(node.get('format', 'markdown') or 'markdown').strip(), 'text': text}
+
+    @staticmethod
     def _parse_if_element(el: ET.Element, depth: int = 1) -> Dict[str, Any]:
         """解析 if 条件元素（支持 else 分支和嵌套 if，最多 2 层）
 
@@ -302,6 +343,8 @@ class CaseParser:
                 then_steps.append(CaseParser._parse_step_element(child))
             elif child.tag == 'business_call':
                 then_steps.append(CaseParser._parse_business_call_element(child))
+            elif child.tag == 'gui_step':
+                then_steps.append(CaseParser._parse_gui_step_element(child))
             elif child.tag == 'if':
                 if depth >= 2:
                     raise ValueError(
@@ -332,6 +375,8 @@ class CaseParser:
                 steps.append(CaseParser._parse_step_element(child))
             elif child.tag == 'business_call':
                 steps.append(CaseParser._parse_business_call_element(child))
+            elif child.tag == 'gui_step':
+                steps.append(CaseParser._parse_gui_step_element(child))
         return steps
 
     @staticmethod

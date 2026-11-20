@@ -310,6 +310,10 @@ RETRYABLE_ERRORS: Tuple[type, ...] = (
 )
 
 
+class LocatorsUnsupportedError(DriverError):
+    """元素的所有定位器当前驱动都不支持（v11.13.0：从 DriverError 中区分出来，供 E-7 两层定位兜底）。"""
+
+
 # ── 自动等待循环 ──────────────────────────────────────────────────
 
 
@@ -394,7 +398,7 @@ def run_element(
                 )
             return cand, result
         if candidates and len(unsupported) == len(candidates):
-            raise DriverError(
+            raise LocatorsUnsupportedError(
                 f"元素 {element} 的所有定位器当前驱动均不支持: {', '.join(tried)}；最后错误: {_brief_error(last_error)}"
             )
         if deadline.expired():

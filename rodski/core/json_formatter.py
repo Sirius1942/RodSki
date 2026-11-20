@@ -13,15 +13,18 @@ class JSONFormatter:
         passed = sum(1 for r in results if r.get('status', '').upper() == 'PASS')
         failed = sum(1 for r in results if r.get('status', '').upper() == 'FAIL')
         skipped = sum(1 for r in results if r.get('status', '').upper() == 'SKIP')
+        # v11.13.0：ERROR（无法给出结论，如 gui-agent inconclusive / no_egress）同样使退出码为 1
+        errors = sum(1 for r in results if r.get('status', '').upper() == 'ERROR')
 
         return {
-            "status": "success" if failed == 0 else "failed",
-            "exit_code": 0 if failed == 0 else 1,
+            "status": "success" if failed + errors == 0 else "failed",
+            "exit_code": 0 if failed + errors == 0 else 1,
             "summary": {
                 "total_steps": total,
                 "executed": total - skipped,
                 "passed": passed,
                 "failed": failed,
+                "errors": errors,
                 "skipped": skipped,
                 "duration": f"{duration:.2f}s"
             },

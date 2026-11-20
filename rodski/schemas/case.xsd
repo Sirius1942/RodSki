@@ -7,7 +7,9 @@
 
       每个 case 下分三阶段（均为容器，内层为多个 test_step）：
       1. pre_process  预处理（可选，0 个或多个 test_step）
-      2. test_case    用例阶段（必选，且每个 case 内恰好 1 个；内至少 1 个 test_step）
+      2. test_case    用例阶段（必选，且每个 case 内恰好 1 个）
+                      v11.13.0：test_case 可以没有步骤，但 case 必须"有步骤或有 description"
+                      （语义校验，由 case_parser 执行）；只有描述时整条用例交 gui-agent 执行。
       3. post_process 后处理（可选，0 个或多个 test_step）
 
       执行语义：用例阶段若抛出异常，后处理阶段仍会执行（用于清理/关闭等）。
@@ -30,6 +32,7 @@
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="test_step" type="StepType"/>
         <xs:element name="business_call" type="BusinessCallType"/>
+        <xs:element name="gui_step" type="GuiStepType"/>
         <xs:element name="if" type="NestedIfType"/>
       </xs:choice>
       <xs:element name="else" type="ElseType" minOccurs="0" maxOccurs="1"/>
@@ -43,6 +46,7 @@
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="test_step" type="StepType"/>
         <xs:element name="business_call" type="BusinessCallType"/>
+        <xs:element name="gui_step" type="GuiStepType"/>
       </xs:choice>
       <xs:element name="else" type="ElseType" minOccurs="0" maxOccurs="1"/>
     </xs:sequence>
@@ -55,6 +59,7 @@
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="test_step" type="StepType"/>
         <xs:element name="business_call" type="BusinessCallType"/>
+        <xs:element name="gui_step" type="GuiStepType"/>
       </xs:choice>
     </xs:sequence>
     <xs:attribute name="condition" type="xs:string" use="required"/>
@@ -66,6 +71,7 @@
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="test_step" type="StepType"/>
         <xs:element name="business_call" type="BusinessCallType"/>
+        <xs:element name="gui_step" type="GuiStepType"/>
       </xs:choice>
     </xs:sequence>
   </xs:complexType>
@@ -75,6 +81,7 @@
     <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:element name="test_step" type="StepType"/>
         <xs:element name="business_call" type="BusinessCallType"/>
+        <xs:element name="gui_step" type="GuiStepType"/>
         <xs:element name="if" type="IfContainerType"/>
         <xs:element name="elif" type="ElifType"/>
         <xs:element name="else" type="ElseType"/>
@@ -88,6 +95,7 @@
     <xs:choice minOccurs="0" maxOccurs="unbounded">
       <xs:element name="test_step" type="StepType"/>
       <xs:element name="business_call" type="BusinessCallType"/>
+      <xs:element name="gui_step" type="GuiStepType"/>
       <xs:element name="if" type="IfContainerType"/>
       <xs:element name="elif" type="ElifType"/>
       <xs:element name="else" type="ElseType"/>
@@ -105,6 +113,7 @@
     <xs:choice minOccurs="0" maxOccurs="unbounded">
       <xs:element name="test_step" type="StepType"/>
       <xs:element name="business_call" type="BusinessCallType"/>
+      <xs:element name="gui_step" type="GuiStepType"/>
       <xs:element name="if" type="IfContainerType"/>
       <xs:element name="elif" type="ElifType"/>
       <xs:element name="else" type="ElseType"/>
@@ -112,11 +121,13 @@
     </xs:choice>
   </xs:complexType>
 
-  <!-- 用例阶段：至少 1 个步骤（支持 if/elif/else/loop/scenario 容器） -->
+  <!-- 用例阶段：0..n 个步骤（支持 if/elif/else/loop/scenario 容器）。
+       v11.13.0 起允许为空，"有步骤或有 description"由 case_parser 语义校验 -->
   <xs:complexType name="TestCasePhaseType">
-    <xs:choice minOccurs="1" maxOccurs="unbounded">
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
       <xs:element name="test_step" type="StepType"/>
       <xs:element name="business_call" type="BusinessCallType"/>
+      <xs:element name="gui_step" type="GuiStepType"/>
       <xs:element name="if" type="IfContainerType"/>
       <xs:element name="elif" type="ElifType"/>
       <xs:element name="else" type="ElseType"/>
@@ -128,6 +139,8 @@
   <xs:complexType name="CaseType">
     <xs:sequence>
       <xs:element name="metadata" type="MetadataType" minOccurs="0" maxOccurs="1"/>
+      <!-- v11.13.0：用例描述（自然语言，Markdown）。只有描述、test_case 无步骤时整条用例由 gui-agent 执行 -->
+      <xs:element name="description" type="CaseDescriptionType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="pre_process" type="PhaseType" minOccurs="0" maxOccurs="1"/>
       <xs:element name="test_case" type="TestCasePhaseType" minOccurs="1" maxOccurs="1"/>
       <xs:element name="post_process" type="PhaseType" minOccurs="0" maxOccurs="1"/>
@@ -142,6 +155,38 @@
     <xs:attribute name="priority" type="PriorityType" use="optional"/>
     <xs:attribute name="tags" type="xs:string" use="optional"/>
   </xs:complexType>
+
+  <!-- v11.13.0：用例描述元素（与 case@description 属性互不相关） -->
+  <xs:complexType name="CaseDescriptionType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="format" type="DescriptionFormatType" use="optional" default="markdown"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:simpleType name="DescriptionFormatType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="markdown"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- v11.13.0：gui_step 步骤元素（不是关键字）。正文为自然语言任务，执行时交 gui-agent run_task；
+       结果 step action="gui_step"、judged_by="ai"。timeout 为本步骤时间预算（秒） -->
+  <xs:complexType name="GuiStepType">
+    <xs:simpleContent>
+      <xs:extension base="NonBlankTextType">
+        <xs:attribute name="title" type="xs:string" use="optional"/>
+        <xs:attribute name="timeout" type="PositiveSecondsType" use="optional"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:simpleType name="NonBlankTextType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[\s\S]*\S[\s\S]*"/>
+    </xs:restriction>
+  </xs:simpleType>
 
   <!-- 元数据类型 -->
   <xs:complexType name="MetadataType">

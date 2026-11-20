@@ -42,6 +42,17 @@ local = "rodski_perception.backend:LocalPerceptionBackend"
 `RODSKI_PERCEPTION_BACKEND` 环境变量或 model 配置选 backend。启用前先和用户确认，因为每次
 locate 都有模型推理开销，比 DOM 定位慢。这属于显式环境配置，不是普通用例编写。
 
+## gui_agent backend 与 vision 兜底顺序（v11.13.0）
+
+- rodski 11.13.0 自带 `gui_agent` backend（entry point 已登记）：`pip install "rodski[gui-agent]"`（Python ≥ 3.11）后，
+  在 globalvalue `DefaultValue` 或 `gui_agent` 组写 `perception_backend=gui_agent` 才会使用（不参与自动选择）。
+- 每次定位都会把截图发给模型服务，执行环境必须设置 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`，否则步骤 ERROR（`no_egress`）。
+  启用前先和用户确认。
+- 同一元素写了 `vision` 与 `id` / `css` 等定位器时，rodski 先试非 `vision` 定位器，失败后才用 `vision` 兜底
+  （不写 `priority` 也一样）。推荐写法：稳定的 DOM 定位器在前，`vision` 描述作为最后一个 location。
+- 模型 `driver_type="gui_agent"` 可驱动任意平台 GUI，定位器只支持 `vision` / `vision_bbox`。
+- 无法用定位器表达的整段操作，可写 `<gui_step>` 或只写 `<description>` 的用例（见 guide §18），不要硬拼坐标。
+
 ## vision_image（开箱可用的视觉兜底）
 
 无需 backend，纯 OpenCV：

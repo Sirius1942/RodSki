@@ -50,6 +50,8 @@ except ImportError:
     from rodski.data.data_resolver import DataResolver
     from rodski.drivers.base_driver import BaseDriver
 from .keyword_engine import KeywordEngine
+from . import gui_agent_bridge
+from .gui_agent_bridge import GuiAgentError, find_gui_error
 from .dynamic_executor import DynamicExecutor
 
 from .exceptions import (
@@ -193,6 +195,11 @@ class SKIExecutor:
 
         # v11.6.0 CORE §7.4：执行策略键非法取值在启动驱动前报错（校验先于副作用）
         validate_default_values(self.global_vars)
+        # v11.13.0：globalvalue gui_agent 组（GUI 策略）同样在启动驱动前校验（不 import SDK）
+        if gui_agent_bridge.gui_group(self.global_vars):
+            gui_agent_bridge.validate_group(self.global_vars, module_dir=self.module_dir)
+        # v11.13.0：--by-description 强制有 <description> 的用例按描述执行（CLI 设置）
+        self.by_description = False
 
         # 读取默认等待时间（v11.6.0 D3：单位统一为毫秒；0 < 旧值 ≤ 30 按秒兼容并告警一次）
         # default_wait_time 仍以「秒」保存，供 time.sleep 与既有调用方使用
@@ -1692,6 +1699,9 @@ class SKIExecutor:
         roam_summary: Optional[Dict[str, Any]] = None
         self._current_case_steps_log = []
         self._current_case_scenario_statuses = []
+        # v11.13.0 GUI Agent：本用例是否有 gui-agent 判定的步骤、gui_step 序号
+        self._current_case_gui_used = False
+        self._gui_step_seq = 0
         resources_snapshot = self._snapshot_runtime_resources()
 
         # 保存当前 case 的 step_wait 配置（优先级高于全局配置）
@@ -1745,17 +1755,20 @@ class SKIExecutor:
                 self.report_collector.start_case(case)
 
             err: Optional[Exception] = None
+            first_err: Optional[Exception] = None
 
             def _merge_error(e: Exception) -> None:
-                nonlocal err
+                nonlocal err, first_err
                 if err is None:
                     err = e
+                    first_err = e
                 else:
                     err = Exception(f"{err}; {e}")
 
             pre_steps: List[Dict[str, str]] = case.get('pre_process') or []
             test_steps: List[Dict[str, str]] = case.get('test_case') or []
             post_steps: List[Dict[str, str]] = case.get('post_process') or []
+            test_steps = self._description_mode_steps(case, test_steps)
 
             # 预处理
             try:
@@ -1848,6 +1861,22 @@ class SKIExecutor:
                         dict(self.keyword_engine._context.named),
                     )
 
+                # v11.13.0 GUI Agent（C-5）：gui-agent 无法给出结论 → ERROR（不受 expect_fail 影响）
+                gui_err = find_gui_error(first_err)
+                ai_fields = self._case_ai_fields(gui_err, failed=True)
+                if gui_err is not None and gui_err.status == 'error':
+                    return _finish({
+                        'case_id': case['case_id'],
+                        'title': case.get('title', ''),
+                        'status': 'ERROR',
+                        'execution_time': round(time.time() - start, 3),
+                        'error': str(err),
+                        'error_type': type(gui_err).__name__,
+                        'screenshot_path': screenshot_path or '',
+                        'case_file': case.get('case_file', ''),
+                        **ai_fields,
+                    })
+
                 # expect_fail 逻辑：预期失败的用例实际失败时标记为 PASS
                 expect_fail = case.get('expect_fail', '否').strip()
                 if expect_fail == '是':
@@ -1860,6 +1889,7 @@ class SKIExecutor:
                         'error': f"[预期失败] {str(err)}",
                         'screenshot_path': screenshot_path or '',
                         'case_file': case.get('case_file', ''),
+                        **ai_fields,
                     })
 
                 return _finish({
@@ -1870,6 +1900,7 @@ class SKIExecutor:
                     'error': str(err),
                     'screenshot_path': screenshot_path or '',
                     'case_file': case.get('case_file', ''),
+                    **ai_fields,
                 })
 
             if self._runtime_stopped_graceful:
@@ -1909,6 +1940,7 @@ class SKIExecutor:
                     'execution_time': round(time.time() - start, 3),
                     'error': '[预期失败但实际成功] 用例应该失败但通过了所有步骤',
                     'case_file': case.get('case_file', ''),
+                    **self._case_ai_fields(None, failed=False),
                 })
 
             return _finish({
@@ -1917,6 +1949,7 @@ class SKIExecutor:
                 'status': 'PASS',
                 'execution_time': round(time.time() - start, 3),
                 'case_file': case.get('case_file', ''),
+                **self._case_ai_fields(None, failed=False),
             })
         finally:
             self._restore_runtime_resources(resources_snapshot)
@@ -2036,6 +2069,8 @@ class SKIExecutor:
         """执行一个普通步骤 / if / loop 项；scenario 仅由 _run_steps 顶层调度。"""
         if step.get('type') == 'business_call':
             self._execute_business_call(step, phase_label)
+        elif step.get('type') == 'gui_step':
+            self._execute_gui_step(step, phase_label)
         elif step.get('type') == 'if':
             self._execute_if_block(step, phase_label)
         elif step.get('type') == 'loop':
@@ -2052,6 +2087,136 @@ class SKIExecutor:
         else:
             logger.debug(f"  [{self._phase_runtime_seq}] {step['action']}")
             self.execute_step(step, phase_label)
+
+    # ── v11.13.0 GUI Agent：用例描述 / gui_step（REQ-018，SSPEC-001-D C-4 / C-5 / C-7）──────────
+
+    _GUI_PHASE_CODES = {'预处理': 'pre', '用例': 'test', '后处理': 'post'}
+
+    def _description_mode_steps(self, case: Dict[str, Any], test_steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """只有描述（test_case 无步骤）或 --by-description 时，用例阶段改为一个描述 gui_step。"""
+        desc = case.get('description_doc')
+        by_description = bool(getattr(self, 'by_description', False))
+        if not desc:
+            if by_description:
+                logger.info(f"用例 {case.get('case_id', '')} 没有 <description>，--by-description 下仍按步骤执行")
+            return test_steps
+        if test_steps and not by_description:
+            return test_steps
+        logger.info(f"用例 {case.get('case_id', '')} 按描述执行（gui-agent）")
+        return [{
+            'type': 'gui_step',
+            'title': case.get('title', ''),
+            'text': desc.get('text', ''),
+            '_trace_id': 'description',
+        }]
+
+    def _case_ai_fields(self, gui_err: Optional[GuiAgentError], *, failed: bool) -> Dict[str, str]:
+        """用例结果上的 judged_by / ai_cause / agent_trace（只在 gui-agent 参与时出现）。
+
+        FAIL/ERROR 来自 AI 步骤 → ai；全部通过且有 AI 步骤 → ai；有 AI 步骤但失败来自规则步骤 → rule。
+        """
+        fields: Dict[str, str] = {}
+        gui_used = bool(getattr(self, '_current_case_gui_used', False))
+        if gui_err is not None:
+            if getattr(gui_err, 'judged_by', None) == 'ai':
+                fields['judged_by'] = 'ai'
+            elif gui_used:
+                fields['judged_by'] = 'rule'
+            if gui_err.cause:
+                fields['ai_cause'] = str(gui_err.cause)
+            if getattr(gui_err, 'agent_trace', None):
+                fields['agent_trace'] = gui_err.agent_trace
+        elif gui_used:
+            fields['judged_by'] = 'rule' if failed else 'ai'
+        return fields
+
+    def _gui_step_id(self, step: Dict[str, Any], phase_label: str) -> str:
+        """轨迹目录名：<case_id>-<phase>-<序号>，描述模式为 <case_id>-description（同一 case 文件多条用例不冲突）。"""
+        self._gui_step_seq = getattr(self, '_gui_step_seq', 0) + 1
+        local = step.get('_trace_id') or f"{self._GUI_PHASE_CODES.get(phase_label, 'step')}-{self._gui_step_seq}"
+        case_id = re.sub(r'[^0-9A-Za-z_.\-]+', '_', str(getattr(self, '_current_case_id', '') or '')).strip('._')
+        return f"{case_id}-{local}" if case_id else local
+
+    def _gui_trace_dir(self, step_id: str) -> Path:
+        base = getattr(self, '_current_case_result_base', None)
+        if not base:
+            if not self.result_writer.current_run_dir:
+                self.result_writer._init_run_dir()
+            base = self.result_writer.current_run_dir
+        return Path(base) / 'gui_agent' / step_id
+
+    def _record_step_entry(self, entry: Dict[str, Any]) -> None:
+        self._current_case_steps_log.append(entry)
+        if getattr(self, 'report_collector', None):
+            self.report_collector.record_step(dict(entry))
+
+    def _execute_gui_step(self, step: Dict[str, Any], phase_label: str) -> None:
+        """执行 gui_step：调 gui-agent run_task，passed→PASS、failed→FAIL、error→ERROR（C-5）。"""
+        step_id = self._gui_step_id(step, phase_label)
+        text = str(step.get('text', '') or '')
+        if '${' in text:
+            text = str(self.data_resolver.resolve_case_data(text))
+        title = str(step.get('title', '') or '')
+        timeout_s = float(step['timeout']) if step.get('timeout') else None
+        self._current_case_gui_used = True
+        logger.info(f"  [{getattr(self, '_phase_runtime_seq', 0)}] gui_step {title or step_id}")
+        recorder = getattr(self, '_screen_recorder', None)
+        if getattr(self, '_active_recording_backend', None) == "screen" and recorder is not None:
+            recorder.set_step(f"Step {len(self._current_case_steps_log) + 1}  |  gui_step  |  {title or text[:40]}")
+        start = time.time()
+        trace_dir = self._gui_trace_dir(step_id)
+        entry: Dict[str, Any] = {
+            'index': len(self._current_case_steps_log) + 1,
+            'action': 'gui_step',
+            'model': title,
+            'data': text,
+            'phase': phase_label,
+            'judged_by': 'ai',
+        }
+        mode = 'failed'
+        try:
+            mode = gui_agent_bridge.trace_mode(self.global_vars)
+            gui_agent_bridge.run_gui_task(
+                text, global_vars=self.global_vars, output_dir=trace_dir, run_id=step_id,
+                timeout_s=timeout_s, module_dir=self.module_dir,
+            )
+        except GuiAgentError as exc:
+            kept = gui_agent_bridge.finalize_trace(exc.trace or trace_dir, passed=False, mode=mode)
+            exc.judged_by = 'ai'
+            exc.agent_trace = self._relative_run_path(str(kept)) if kept else ''
+            entry.update({
+                'status': 'fail' if exc.status == 'failed' else 'error',
+                'execution_time': round(time.time() - start, 3),
+                'error': str(exc),
+            })
+            if exc.cause:
+                entry['ai_cause'] = exc.cause
+            if exc.agent_trace:
+                entry['agent_trace'] = exc.agent_trace
+            self._record_step_entry(entry)
+            logger.error(f"gui_step {title or step_id} → {entry['status'].upper()}: {exc}")
+            raise
+        kept = gui_agent_bridge.finalize_trace(trace_dir, passed=True, mode=mode)
+        entry.update({'status': 'ok', 'execution_time': round(time.time() - start, 3)})
+        if kept:
+            entry['agent_trace'] = self._relative_run_path(str(kept))
+        self._record_step_entry(entry)
+
+    def _record_gui_error_step(self, action: str, model: str, step_type: str, data: Any,
+                               gui_err: GuiAgentError) -> None:
+        """关键字步骤中的 gui-agent 错误（vision 定位 / gui_agent 驱动）记为 ERROR 步骤。"""
+        entry: Dict[str, Any] = {
+            'index': len(self._current_case_steps_log) + 1,
+            'action': action,
+            'model': model,
+            'data': data if isinstance(data, str) else str(data or ''),
+            'phase': step_type,
+            'status': 'error' if gui_err.status == 'error' else 'fail',
+            'error': str(gui_err),
+        }
+        if gui_err.cause:
+            entry['ai_cause'] = gui_err.cause
+        self._record_step_entry(entry)
 
     def _execute_business_call(self, call: Dict[str, Any], phase_label: str) -> None:
         """Execute one business-model invocation inside its host Case.
@@ -2508,7 +2673,11 @@ class SKIExecutor:
                     })
                 self._capture_concise_failure_screenshot(step_type)
                 raise
-            except Exception:
+            except Exception as exc:
+                # v11.13.0：关键字步骤里的 gui-agent 错误（vision 定位未授权外发等）记为 ERROR 步骤
+                gui_err = find_gui_error(exc)
+                if gui_err is not None:
+                    self._record_gui_error_step(action, model, step_type, resolved_data, gui_err)
                 self._capture_concise_failure_screenshot(step_type)
                 raise
 

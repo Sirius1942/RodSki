@@ -36,6 +36,12 @@ else:
 
 
 def create_driver(headless: bool = False, browser: str = "chromium", driver_type: str = "web"):
+    if driver_type == "gui_agent":
+        if __package__ in (None, ""):
+            from rodski.drivers.gui_agent_driver import GuiAgentDriver
+        else:
+            from .drivers.gui_agent_driver import GuiAgentDriver
+        return GuiAgentDriver()
     if driver_type in ("macos", "windows"):
         if __package__ in (None, ""):
             from rodski.drivers.desktop_driver import DesktopDriver
@@ -93,7 +99,7 @@ def _business_model_needs_browser(business_model: ET.Element, driver_types: dict
     元数据覆盖。``assert`` 既可能是接口断言也可能是页面断言，因此只有在
     关联模型是 web/未知类型时才计入浏览器需求。
     """
-    non_browser_drivers = {"interface", "database", "android", "ios", "mobile"}
+    non_browser_drivers = {"interface", "database", "android", "ios", "mobile", "gui_agent"}
     for step in business_model.iter("test_step"):
         action = (step.get("action") or "").strip().lower()
         if action in _BUSINESS_UI_ACTIONS:

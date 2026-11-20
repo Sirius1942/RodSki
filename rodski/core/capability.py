@@ -9,6 +9,9 @@
 - ``android`` / ``ios``：对应 driver_type；driver_type=mobile 按 Mobile.Platform 解析；
   无 model 的 ``navigate app://android/...`` / ``app://ios/...``
 - ``desktop``：driver_type=windows / macos / other；windows / macos 另生成 ``os:windows`` / ``os:macos`` 标签
+- ``gui-<os>``（v11.13.0）：driver_type=gui_agent 的模型、``<gui_step>``、只有 ``<description>`` 的用例、
+  或 globalvalue ``perception_backend=gui_agent`` 下的 UI 步骤；``<os>`` 取 ``gui_agent.platform``
+  （linux / macos / windows / android，缺省 linux）
 
 用例能力 = 全部步骤（三阶段、scenario / if / loop 内部、business_call 引用的业务模型路径节点）能力的并集。
 """
@@ -25,6 +28,9 @@ IOS = "ios"
 DESKTOP = "desktop"
 CAPABILITIES = (WEB, ANDROID, IOS, DESKTOP)
 MOBILE_CAPABILITIES = frozenset({ANDROID, IOS})
+GUI_PREFIX = "gui-"
+_GUI_OS = {"linux": "linux", "ubuntu": "linux", "macos": "macos", "mac": "macos", "darwin": "macos",
+           "osx": "macos", "windows": "windows", "win": "windows", "win32": "windows", "android": "android"}
 
 _DESKTOP_OS_TAG = {"windows": "os:windows", "macos": "os:macos"}
 
@@ -159,6 +165,23 @@ class CapabilityResolver:
         self.platform = platform
         self._mobile_platform: Optional[str] = None
         self._business: Optional[BusinessIndex] = None
+        self._gui_capability: Optional[str] = None
+        self._gui_backend: Optional[bool] = None
+
+    def gui_capability(self) -> str:
+        """gui-agent 能力名：``gui-`` + gui_agent.platform 对应的操作系统（缺省 linux）。"""
+        if self._gui_capability is None:
+            platform = read_globalvalue(self.module_dir, "gui_agent", "platform").lower()
+            self._gui_capability = GUI_PREFIX + _GUI_OS.get(platform, "linux")
+        return self._gui_capability
+
+    def gui_backend_enabled(self) -> bool:
+        """globalvalue 显式指定 perception_backend=gui_agent（DefaultValue 优先，其次 gui_agent 组）。"""
+        if self._gui_backend is None:
+            backend = (read_globalvalue(self.module_dir, "DefaultValue", "perception_backend")
+                       or read_globalvalue(self.module_dir, "gui_agent", "perception_backend"))
+            self._gui_backend = backend.strip().lower() == "gui_agent"
+        return self._gui_backend
 
     @property
     def business(self) -> BusinessIndex:
@@ -187,6 +210,8 @@ class CapabilityResolver:
             return platform
         if dt in {"windows", "macos", "other"}:
             return DESKTOP
+        if dt == "gui_agent":
+            return self.gui_capability()
         return WEB
 
     def step_capability(self, step: ET.Element, where: str = "") -> Optional[str]:
@@ -237,11 +262,30 @@ class CapabilityResolver:
             cap = self.step_capability(step, where)
             if cap:
                 caps.add(cap)
+        if self.case_uses_gui_agent(case_elem, steps):
+            caps.add(self.gui_capability())
         return {
             "requires": sorted(caps),
             "os_tags": self.desktop_os_tags(steps),
             "steps": sum(1 for _ in case_elem.iter("test_step")),
         }
+
+    def case_uses_gui_agent(self, case_elem: ET.Element, steps: Optional[List[ET.Element]] = None) -> bool:
+        """用例是否经 gui-agent 执行：含 ``<gui_step>``、只有描述（无 test_step）、
+        或 perception_backend=gui_agent 时含 UI 模型步骤。"""
+        if case_elem.find(".//gui_step") is not None:
+            return True
+        steps = self.case_steps(case_elem) if steps is None else steps
+        desc = case_elem.find("description")
+        if not steps and desc is not None and (desc.text or "").strip():
+            return True
+        if self.gui_backend_enabled():
+            for step in steps:
+                model = (step.get("model") or "").strip()
+                if model and (step.get("action") or "").strip() != "run" \
+                        and self.model_map.get(model, "web") not in {"interface", "database"}:
+                    return True
+        return False
 
     def driver_types_of_steps(self, steps: Iterable[ET.Element]) -> Set[str]:
         """步骤用到的原始 driver_type 集合（兼容旧预检接口）。"""

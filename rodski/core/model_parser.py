@@ -26,6 +26,8 @@ LEGACY_DRIVER_TYPES = {
     "ios",
     # 平台无关移动端标记：运行期由 keyword_engine 按 global Platform 解析为 android/ios
     "mobile",
+    # v11.13.0：经 rodski-gui-agent I/O 通道驱动任意 GUI（需 rodski[gui-agent]）
+    "gui_agent",
 }
 
 # 有效的定位器类型
@@ -106,6 +108,14 @@ class ModelParser:
             elements = {}
             inferred_model_type = None
             inferred_driver_type = (model_node.get('driver_type', '').strip() or None)
+            if inferred_driver_type and inferred_driver_type not in LEGACY_DRIVER_TYPES:
+                # v11.13.0：未知 driver_type 报错，不再静默按 web 执行
+                raise ModelParseError(
+                    f"model '{model_name}' 的 driver_type=\"{inferred_driver_type}\" 不支持，"
+                    f"可选: {', '.join(sorted(LEGACY_DRIVER_TYPES))}",
+                    model_file=str(self.xml_path),
+                    model_name=model_name,
+                )
 
             # 如果是 database 类型，解析查询定义
             if model_type == MODEL_TYPE_DATABASE:
@@ -386,6 +396,12 @@ class ModelParser:
         driver_type = (model.get('__driver_type__') or '').strip()
         if driver_type in LEGACY_DRIVER_TYPES:
             return driver_type
+        if driver_type:
+            raise ModelParseError(
+                f"model '{model_name}' 的 driver_type=\"{driver_type}\" 不支持，"
+                f"可选: {', '.join(sorted(LEGACY_DRIVER_TYPES))}",
+                model_file=str(self.xml_path), model_name=model_name,
+            )
         model_type = model.get('__model_type__', MODEL_TYPE_UI)
         if model_type == MODEL_TYPE_INTERFACE:
             return LEGACY_DRIVER_TYPE_INTERFACE

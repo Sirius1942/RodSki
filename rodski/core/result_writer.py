@@ -294,6 +294,14 @@ class ResultWriter:
                 item["index"] = str(idx)
         return recordings
 
+    @staticmethod
+    def _set_ai_attrs(elem: ET.Element, source: Dict[str, Any]) -> None:
+        """写出 judged_by / ai_cause / agent_trace（result.xsd v11.13.0，均可选，空值不写）。"""
+        for attr in ("judged_by", "ai_cause", "agent_trace"):
+            value = source.get(attr)
+            if value:
+                elem.set(attr, str(value))
+
     def write_result(self, result: Dict[str, Any]) -> None:
         self.write_results([result])
 
@@ -365,6 +373,8 @@ class ResultWriter:
             )
             result_elem.set("recording_path", primary_recording_path)
             result_elem.set("updated_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            # v11.13.0 GUI Agent（C-5）：只在 AI 参与时写出
+            self._set_ai_attrs(result_elem, result)
 
             # 添加步骤详情
             steps_data = result.get("steps", [])
@@ -386,6 +396,7 @@ class ResultWriter:
                     screenshot = step.get("screenshot", "")
                     if screenshot:
                         step_elem.set("screenshot", str(screenshot))
+                    self._set_ai_attrs(step_elem, step)
                     if "business_result" in step and step.get("business_result") is not None:
                         self._write_business_result(step_elem, step.get("business_result"))
 

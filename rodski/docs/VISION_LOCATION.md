@@ -1,8 +1,8 @@
 # RodSki 视觉定位能力设计
 
-**版本**: v3.0
-**日期**: 2026-05-26
-**对齐**: 核心设计约束 §2.5 / §2.6 (v7.1.0)
+**版本**: v3.1
+**日期**: 2026-11-20
+**对齐**: 核心设计约束 §2.5 / §2.6 / §25 (v11.13.0)
 
 ## 概述
 
@@ -118,6 +118,25 @@ pip install rodski[perception]
 brew install ollama && brew services start ollama
 ollama pull qwen3-vl:2b
 ```
+
+### gui_agent backend（v11.13.0）
+
+rodski 自带一个 backend，把截图交 rodski-gui-agent SDK 的 `locate`：
+
+```toml
+# rodski 的 pyproject.toml
+[project.entry-points."rodski.perception_backends"]
+gui_agent = "rodski.vision.backends.gui_agent_backend:GuiAgentPerceptionBackend"
+```
+
+- 安装：`pip install "rodski[gui-agent]"`（Python ≥ 3.11）。
+- **只在显式指定时使用**：globalvalue `DefaultValue` 或 `gui_agent` 组写 `perception_backend=gui_agent`，或环境变量 `RODSKI_PERCEPTION_BACKEND=gui_agent`；自动选择不会选它。
+- 截图外发须 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`，否则步骤 ERROR（`ai_cause=no_egress`），不截图、不外发。
+- SDK 报错映射：拒绝外发 → `no_egress`，参数错误 → `config`，其他 → `model_error`；均为 ERROR，不重试。
+
+### 多定位器时 vision 是兜底（v11.13.0，E-7）
+
+同一元素同时有 `vision` 与 `id` / `css` / `xpath` 等定位器时：先试非 `vision` 定位器，超时或全部不被驱动支持后再用 `vision`（新开一个 AutoWait 预算）。不写 `priority` 时也按此执行，不做融合裁决；只有显式 `priority` 把 `vision` 排在所有非 GUI 定位器之前时，按作者顺序。全是视觉类定位器且不写 `priority` 时仍为融合裁决。详见核心设计约束 §2.5.4。
 
 ---
 

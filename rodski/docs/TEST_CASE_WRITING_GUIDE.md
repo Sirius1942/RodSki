@@ -1,7 +1,7 @@
 # RodSki 用例编写指南
 
-**版本**: v11.12.0
-**日期**: 2026-10-28
+**版本**: v11.13.0
+**日期**: 2026-11-20
 **适用框架**: RodSki v11.10.0+
 
 ---
@@ -25,9 +25,10 @@
 15. [iOS 自动化（v7.3.0）](#15-ios-自动化v730)
 16. [性能压测（v8.0）](#16-性能压测v80)
 17. [业务模型（Business Model，v11.4.0）](#17-业务模型business-modelv1140)
-18. [附录：常见问题](#附录常见问题)
-19. [附录：关键字速查清单](#附录关键字速查清单)
-20. [附录：测试结果 XML（result.xsd）](#附录测试结果-xmlresultxsd)
+18. [GUI Agent 用例（v11.13.0）](#18-gui-agent-用例v11130)
+19. [附录：常见问题](#附录常见问题)
+20. [附录：关键字速查清单](#附录关键字速查清单)
+21. [附录：测试结果 XML（result.xsd）](#附录测试结果-xmlresultxsd)
 
 ---
 
@@ -339,6 +340,8 @@ case/
 | `screenshot` | 截图 |
 
 详细参数约定仍以 [第 8 节](#8-关键字手册) 为准。
+
+> `<gui_step>`（v11.13.0）不是 `action` 取值，而是与 `<test_step>` 并列的步骤元素，见 [§18](#18-gui-agent-用例v11130)。17 个关键字不变。
 
 ### 3.7 用例示例
 
@@ -730,6 +733,15 @@ prompt 弹窗填 `accept:输入文本`，例如 `accept:加急` 表示输入「�
 - 传统定位器作为首选，视觉定位作为兜底
 - 动态页面优先使用视觉定位
 - 提高测试用例的健壮性
+
+**`vision` 兜底顺序（v11.13.0，E-7）**：同一元素同时写了 `vision` 与 `id` / `css` / `xpath` 等定位器时，先试非 `vision` 定位器（用本元素的 AutoWait 预算），超时或驱动都不支持后才用 `vision` 兜底（新开一个 AutoWait 预算）。不写 `priority` 时同样如此（不再做融合裁决）；只有显式把 `vision` 的 `priority` 写得比所有非 GUI 定位器都小，才按作者顺序先试 `vision`。详见 `CORE_DESIGN_CONSTRAINTS.md` §2.5.4。
+
+```xml
+<element name="loginBtn" type="web">
+    <location type="id">loginBtn</location>        <!-- 第一层 -->
+    <location type="vision">蓝色的登录按钮</location> <!-- 第二层兜底 -->
+</element>
+```
 
 ### 4.6 核心约束：元素名 = 数据表字段名
 
@@ -3431,6 +3443,87 @@ rodski business debug     <module> --id login_flow --flow F_LOGIN_SUCCESS \
 
 ---
 
+## 18. GUI Agent 用例（v11.13.0）
+
+需要安装 `pip install "rodski[gui-agent]"`（Python ≥ 3.11），并在执行环境设置 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`（授权把截图发给模型服务）。未授权时相关步骤直接判 **ERROR**（`ai_cause=no_egress`），不会截图外发。模型服务地址与 Key 由 gui-agent 自己读取（`GUI_AGENT_MODEL_*`），不要写进用例或 globalvalue。
+
+### 18.1 纯描述用例
+
+```xml
+<case execute="是" id="login_desc" title="登录后看到首页">
+  <description format="markdown">
+打开登录页，用账号 admin / 密码 admin123 登录，确认看到"首页"标题。
+  </description>
+  <test_case/>
+</case>
+```
+
+- `<description>` 写在 `<metadata>` 之后、`<pre_process>` 之前；`test_case` 可以为空，但用例必须有步骤或有描述。
+- 只有描述时整条用例交 gui-agent 执行并判定（`judged_by="ai"`）；`pre_process` / `post_process` 照常执行。
+- 既有步骤又有描述时默认按步骤执行；`rodski run <模块> --by-description` 改为按描述执行。
+
+### 18.2 混合用例：`<gui_step>`
+
+```xml
+<case execute="是" id="order_mix" title="规则步骤 + AI 步骤">
+  <test_case>
+    <test_step action="set" model="" data="user=admin"/>
+    <gui_step title="登录" timeout="90">用 ${user} 登录，看到首页后停止</gui_step>
+    <test_step action="verify" model="Home" data="V001"/>
+  </test_case>
+</case>
+```
+
+- `<gui_step>` 可写在三个阶段及 `if` / `elif` / `else` / `loop` / `scenario` 内；正文不能为空，支持 `${变量}`。
+- `title` 可选（写入结果 step 的 `model`）；`timeout` 为本步骤预算（正整数秒）。
+- gui-agent 结论：`passed` → PASS，`failed` → FAIL，`error` / 无法判断 → ERROR。`gui_step` 不通过时中止所在阶段。
+
+### 18.3 globalvalue 的 `gui_agent` 组
+
+```xml
+<group name="gui_agent">
+  <var name="platform" value="linux"/>                 <!-- linux / macos / windows / android -->
+  <var name="allowed_apps" value="calc=gnome-calculator"/>
+  <var name="allowed_keys" value="Enter,Tab"/>
+  <var name="max_steps" value="20"/>
+  <var name="keep_trace" value="failed"/>              <!-- failed（默认）/ all / none -->
+</group>
+```
+
+完整变量表见 `CORE_DESIGN_CONSTRAINTS.md` §25.6；未知变量或非法值在执行前报错。
+
+### 18.4 `vision` 走 gui-agent 后端
+
+```xml
+<!-- globalvalue.xml -->
+<group name="DefaultValue"><var name="perception_backend" value="gui_agent"/></group>
+<!-- model.xml -->
+<element name="submit"><location type="vision">页面右下角的"提交"按钮</location></element>
+```
+
+`gui_agent` 后端只在显式指定时使用，不参与自动选择。
+
+### 18.5 `driver_type="gui_agent"` 模型
+
+```xml
+<model name="Calc" driver_type="gui_agent">
+  <element name="seven"><location type="vision">数字键 7</location></element>
+  <element name="equals"><location type="vision_bbox">400,600,460,650</location></element>
+</model>
+```
+
+- 截图与点击、输入、按键经 gui-agent 的 I/O 通道，可驱动任意平台 GUI；定位器只支持 `vision` 与 `vision_bbox`（截图物理像素）。
+- 用 `launch` 启动应用；不支持 `navigate`、`hover`、`get` 读文本、`select`。未知 `driver_type` 在加载模型时即报错。
+
+### 18.6 结果与轨迹
+
+- `result.xml` 的 `<result>` / `<step>` 增加 `judged_by`（`rule` / `ai`）、`ai_cause`、`agent_trace`。
+- 轨迹目录 `case/<用例文件相对路径>/gui_agent/<case_id>-<阶段>-<序号>/`（描述模式为 `<case_id>-description`）；默认只保留不通过步骤的轨迹。
+- 退出码仍只有 0 / 1：有 FAIL 或 ERROR 即为 1。
+- 执行能力：用到 gui-agent 的用例需要执行器具备 `gui-<os>` 能力（默认 `gui-linux`）。含 `<gui_step>` / `<description>` 或 `gui_agent` 驱动的用例不参与 `--workers` 并行，按顺序执行。
+
+---
+
 ## 附录：关键字速查清单
 
 下列 **`action` 取值**与 `rodski/schemas/case.xsd` 中 **`ActionType` 枚举**一致：共 18 个枚举值 = 17 个关键字 + 兼容项 `check`（语义上等同 `verify`）。
@@ -3484,6 +3577,7 @@ rodski business debug     <module> --id login_flow --flow F_LOGIN_SUCCESS \
 | `<summary>` | `total` / `passed` / `failed` 必填；`skipped`、`errors` 等有默认值 |
 | `<summary>` 运行标注 | v11.6.0 新增可选属性 `evidence_mode`（`full` \| `concise`）与 `session_mode`（`isolated` \| `shared_browser` \| `shared_session`），记录本次运行实际生效的记录模式与会话模式；HTML 报告页眉同步显示 |
 | `<results>` 下 `<result>` | `case_id`、`status` 必填；`status` 只能是 `PASS` \| `FAIL` \| `SKIP` \| `ERROR`；`case_file`（v11.5.0 新增，可选）记录该用例所属文件相对 `case/` 的 POSIX 路径，跨文件同 `case_id` 时用于消歧，见 [§3.2.1](#321-用例-id-唯一性v11500)、[§9.8](#98-结果目录说明v11500) |
+| `<result>` / `<step>` GUI Agent 属性 | v11.13.0 新增可选属性 `judged_by`（`rule` \| `ai`）、`ai_cause`、`agent_trace`，见 [§18.6](#186-结果与轨迹) |
 | `<result>` 数据驱动属性 | v11.9.0 新增可选属性 `instance_id`、`template_case_id`、`driver`、`data_id`、`instance_title`、`replacements`；数据驱动实例的 `case_id` 与 `instance_id` 均为 `用例ID[DataID]`，见 [§10.10](#1010-计划级数据驱动v1190) |
 
 ---

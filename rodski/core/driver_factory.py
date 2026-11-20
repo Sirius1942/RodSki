@@ -46,7 +46,7 @@ class DriverFactory:
     _driver_configs: Dict[str, Dict[str, Any]] = {}
 
     # 支持的驱动类型
-    SUPPORTED_DRIVER_TYPES = ["web", "interface", "windows", "macos", "android", "ios"]
+    SUPPORTED_DRIVER_TYPES = ["web", "interface", "windows", "macos", "android", "ios", "gui_agent"]
 
     @classmethod
     def get_driver(cls, driver_type: str, **kwargs) -> BaseDriver:
@@ -61,6 +61,7 @@ class DriverFactory:
                 - "interface": 接口自动化 (requests)
                 - "windows": Windows 桌面自动化 (Pywinauto)
                 - "macos": macOS 桌面自动化 (PyXA)
+                - "gui_agent": 经 rodski-gui-agent I/O 通道驱动任意 GUI（v11.13.0）
             **kwargs: 传递给驱动构造函数的参数
 
         Returns:
@@ -122,8 +123,16 @@ class DriverFactory:
             return cls._create_android_driver(**kwargs)
         elif driver_type == "ios":
             return cls._create_ios_driver(**kwargs)
+        elif driver_type == "gui_agent":
+            return cls._create_gui_agent_driver(**kwargs)
         else:
             raise ValueError(f"不支持的驱动类型: {driver_type}")
+
+    @classmethod
+    def _create_gui_agent_driver(cls, **kwargs) -> BaseDriver:
+        """创建 GUI Agent 驱动（SDK 在首次截图 / 动作时才 import，缺失时报 rodski[gui-agent] 安装提示）。"""
+        from ..drivers.gui_agent_driver import GuiAgentDriver
+        return GuiAgentDriver(**kwargs)
 
     @classmethod
     def _create_web_driver(cls, **kwargs) -> BaseDriver:

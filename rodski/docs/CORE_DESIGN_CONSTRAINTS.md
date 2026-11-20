@@ -1,7 +1,7 @@
 # RodSki 核心设计约束
 
-**版本**: v11.12.0
-**日期**: 2026-10-28
+**版本**: v11.13.0
+**日期**: 2026-11-20
 
 本文档记录 RodSki 框架的核心设计决策与约束规则，所有后续开发必须遵循。
 
@@ -13,6 +13,7 @@
 
 | 版本 | 日期 | 主要变更 |
 |------|------|---------|
+| v11.13.0 | 2026-11-20 | GUI Agent 集成（REQ-018 / SSPEC-001-D，§25 新增；17 个关键字不变）：`case.xsd` 新增 `<description format="markdown">` 与 `<gui_step title timeout>`，只有描述的用例整条交 gui-agent 执行，`rodski run --by-description` 强制按描述执行；`model.xsd` `driver_type` 新增 `gui_agent`，未知 `driver_type` 加载即报错；感知后端 `gui_agent`（entry point，只在显式指定时使用）；多定位器 E-7 两层兜底（§2.5.4）；`result.xsd` 新增 `judged_by` / `ai_cause` / `agent_trace`；ERROR 计入退出码 1；截图外发须 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`；能力 `gui-<os>`；`rodski[gui-agent]` 可选依赖 |
 | v11.9.0 | 2026-10-19 | 计划级数据驱动（§7.8 新增，不新增关键字，`case.xsd` 不变）：`plan.xsd` `<case data_driven="表名">`；`data.sqlite` 新增 `table_kind='driver'` 数据驱动表（计划 / 用例 / 步骤对应关系表，只存 DataID）；用例保留基础 DataID，按 `表名.基础DataID` 列替换；实例 `用例ID[DataID]` 隔离；`--data-id` / `--exclude-data-id` 实例过滤可与 `@plan_id` 同用 |
 | v11.11.0 | 2026-10-28 | 测试计划测试套与分发清单（REQ-016，§7.9 新增，不新增关键字，`case.xsd` 不变）：`plan.xsd` 新增 `<suite id title execute tags>` 与 `test_plan@max_parallel`；**套内顺序执行、套与套之间可并发分配**；用例能力 `requires`（web/android/ios/desktop）按整条用例聚合，混合用例不拆分；数据驱动实例跟随模板用例所在套；`rodski plan compile` 输出分发清单 `rodski.plan-manifest/1`（含 digest）；`rodski run @plan --suite / --expect-digest`；`--workers` 按套调度并受 `max_parallel` 限制（§23.3）；设备队列的调度单元从计划改为测试套，无需设备的套由本地 worker 执行（§11.5） |
 | v11.10.0 | 2026-10-22 | `AutoWait` 默认值（REQ-015，Owner 决策，取代 v11.7.1）：**不设置或空值 = 默认最多等待 10000ms**，只有显式 `0` 关闭自动等待；所有 AutoWait（默认与显式、DOM / 原生 / 视觉）统一**每 1000ms 探测一次**（第一次立即探测）；SKI326 错误信息写明探测间隔与次数，使用默认值时标注"未设置，使用默认值"并提示配置位置；`rodski init` 模板写 `AutoWait=10000`（§13、§4.6.5、§7.4） |
@@ -435,6 +436,23 @@ RodSki 的定位器类型以 `rodski/schemas/model.xsd` 的 `LocatorType` 枚举
 - 全部缺省 `priority` 或全部相同 → 模式二
 - 部分有部分无 → 不允许混用：由 `ModelParser` 在加载模型时报 `ModelParseError`（SKI202）。XSD 无法拦截（`priority` 在 XSD 中有默认值 1），判定依据是 XML 中是否**显式写出** `priority`
 
+#### E-7：非 GUI 定位器优先、vision 兜底（v11.13.0，DEC-20261120-3）
+
+同一元素同时有 `vision`（GUI Agent / 感知后端看图定位）与其他定位器时，按两层执行：
+
+1. **第一层**：除 `vision` 外的定位器（`id` / `css` / `xpath` / `text` / `ocr` / `vision_image` / `vision_bbox` …），按 `priority` 顺序（未写 priority 时按文档顺序），用本元素的 AutoWait 预算；
+2. **第二层**：第一层等待超时或全部定位器当前驱动不支持时，改用 `vision` 兜底，**新开一个 AutoWait 预算**，日志 WARNING 记录切换原因。
+
+| 写法 | 行为 |
+|------|------|
+| 不写 priority，混有 `vision` 与 `id`/`css` 等非视觉定位器 | 不做融合裁决，按上面两层执行 |
+| 不写 priority，全是视觉类（`vision` / `ocr` / `vision_image` / `vision_bbox`） | 仍为模式二融合裁决（与 11.12.0 相同） |
+| 显式 priority，`vision` 排在非 GUI 定位器之后（或之间） | 两层执行 |
+| 显式 priority，`vision` 的 priority **小于全部**非 GUI 定位器 | 尊重作者显式顺序：按 priority 顺序回退，不分层（与 11.12.0 相同） |
+| 只有一层（全是非 GUI 或只有 `vision`） | 与 11.12.0 相同 |
+
+`GuiAgentError`（如未授权外发 `no_egress`）不进入重试，也不触发切换，直接判 ERROR。实现：`keyword_engine.py` `_run_element_layered` / `_fused_as_layered` / `_gui_explicitly_first`，测试 `tests/unit/test_locator_gui_fallback_order.py`。
+
 ### 2.5.5 示例对比
 
 同一个登录按钮的四种定位方式：
@@ -591,7 +609,9 @@ rodski 运行时通过 `importlib.metadata.entry_points(group="rodski.perception
 
 配置项（`perception_backend`：`local` | `remote`；`perception_model`：local 用，如 `qwen3-vl:2b`；`ollama_host`；`perception_server`：remote 用）。
 
-**当前实现缺陷（待 Owner 决定配置所在组：O5）**：代码从 `global_vars` 的**顶层键**读取上述配置（`keyword_engine.py` `_locate_by_perception`），而合法的 `globalvalue.xml` 顶层只能是 `<group>`（顶层键即组名），因此**无法通过 globalvalue.xml 配置这些项**；`<global><var .../></global>` 写法不符合 `globalvalue.xsd`，加载时报 SKI204，不可使用。定案前请使用下面的环境变量。
+**v11.13.0 起**：`perception_backend` 依次取 global_vars 顶层 → `DefaultValue` 组 → `gui_agent` 组（`keyword_engine.py` `_perception_config`），因此可以写在 `globalvalue.xml` 的 `DefaultValue` 或 `gui_agent` 组中；`perception_model` / `ollama_host` 等其余项取顶层或 `DefaultValue` 组。下面是 v11.12.0 及以前的情况（O5 其余部分仍待 Owner 决定）：
+
+**v11.12.0 及以前的缺陷（待 Owner 决定配置所在组：O5）**：代码从 `global_vars` 的**顶层键**读取上述配置（`keyword_engine.py` `_locate_by_perception`），而合法的 `globalvalue.xml` 顶层只能是 `<group>`（顶层键即组名），因此**无法通过 globalvalue.xml 配置这些项**；`<global><var .../></global>` 写法不符合 `globalvalue.xsd`，加载时报 SKI204，不可使用。定案前请使用下面的环境变量。
 
 环境变量：`RODSKI_PERCEPTION_BACKEND`（rodski 核心 `vision/registry.py` 读取）、`RODSKI_PERCEPTION_MODEL` / `OLLAMA_HOST`（rodski-perception local backend 读取）。`RODSKI_PERCEPTION_SERVER` 当前无读取点（remote backend 未实现）
 
@@ -601,6 +621,7 @@ rodski 运行时通过 `importlib.metadata.entry_points(group="rodski.perception
 |---------|---------|------|------|
 | `local` | rodski-perception | 本地 ollama + Qwen3-VL（默认 2B） | v7.1.0 交付 |
 | `remote` | rodski-omni-client（独立项目） | HTTP 调用 omni 服务端 | v7.1.0 仅契约，实现后置 |
+| `gui_agent` | rodski 自带（`vision/backends/gui_agent_backend.py`，entry point `rodski.perception_backends`），依赖 `rodski[gui-agent]` | 截图交 rodski-gui-agent SDK `locate` | v11.13.0；**只在显式指定时使用**（`perception_backend=gui_agent`，可写在 `DefaultValue` 或 `gui_agent` 组，或环境变量 `RODSKI_PERCEPTION_BACKEND`），不参与自动选择；未授权外发 → ERROR（`ai_cause=no_egress`） |
 
 ### 2.6.6 安装方式
 
@@ -1138,6 +1159,8 @@ SUPPORTED = [
 
 **场景化关键字**：`navigate` 和 `launch` 是按场景区分的一对启动关键字（见 §1.3），在 `SUPPORTED` 中各占一项，上面的 17 个已分别计入。
 
+**`gui_step` 不是关键字**（v11.13.0）：它是与 `test_step` 并列的步骤元素（§25.2），不在 `SUPPORTED` 与 `ActionType` 中，17 个关键字不变。
+
 **`assert` 不是值断言**：它只做图片 / 视频视觉断言（§1.6），值断言用 `verify`。
 
 **`wait` 的单位是秒**（`data="2"` 等待 2 秒，`keyword_engine.py` `_kw_wait`），与 `AutoWait` / `WaitTime` 的毫秒不同（单位不统一，待 Owner 决定：O10）。
@@ -1499,6 +1522,7 @@ model.xml 格式与之前版本保持一致，仅支持完整格式（`<location
 | `<result>/<variables>` | 可选，`set` 变量快照 |
 | `<result>/<recordings>` | 可选，录像分段 |
 | `<load_summary>` | 可选，`kind=load` 压测汇总 |
+| `judged_by` / `ai_cause` / `agent_trace`（v11.13.0） | `<result>` 与 `<step>` 上的可选属性：`judged_by` = `rule` / `ai`（结论由 gui-agent 判定时为 `ai`）；`ai_cause` 为 gui-agent 归因（`not_achieved` / `inconclusive` / `no_egress` / `model_error` / `config` / `execution_error` …）；`agent_trace` 为轨迹目录（相对结果目录）。旧结果没有这些属性仍合法（§25.4） |
 
 ### 7.7 Test Plan XML 格式约束（v6.3.0）
 
@@ -3149,6 +3173,78 @@ kind=load 与 kind=suite 是完全独立的执行路径：
 - SQL 中的 `:参数名` 占位符用数据行同名字段替换：值为 `NULL` 时替换为 `NULL`；其余一律加单引号并转义单引号（`data.sqlite` 中的值都是文本，数字也会被加引号，依赖数据库的隐式转换）；引号内的内容与 `::` 类型转换不替换；参数名必须以字母或下划线开头；引用了数据行中不存在的字段报 SKI312。
 - 查询结果（Return）：查询返回 `list[dict]`（每行一个字典）；超过 1000 行时截断并改为字典 `{_truncated, _total_rows, _limit, data}`；更新返回 `{"affected_rows": N}`。SQL 执行失败报 SKI302，Return 写入 `None`。
 - DB 模型的 verify 规则见 §4.7.4 第 8 条；`_verify` 表中禁止 `${Return[-1]}`（§4.3）。
+
+---
+
+## 25. GUI Agent 集成约束（v11.13.0）
+
+依据：SSPEC-001-D（rodski-solution）、DEC-20261120-2 / DEC-20261120-3。rodski 与 gui-agent SDK 的唯一接点是 `core/gui_agent_bridge.py`；SDK（`gui_agent_sdk`）只在用到时 import。
+
+### 25.1 用例描述 `<description>`
+
+- 位置：`<case>` 内 `<metadata>` 之后、`<pre_process>` 之前，最多 1 个；`format` 目前只有 `markdown`（默认）。与 `case@description` 属性无关。
+- `test_case` 可以没有步骤，但用例必须"有步骤或有非空 `<description>`"（`case_parser` 语义校验，否则 `CaseParseError`）。
+- **只有描述**（`test_case` 无步骤）：用例阶段改为一个描述步骤，整段文本交 `run_task`，`judged_by=ai`；`pre_process` / `post_process` 照常执行。
+- **既有步骤又有描述**：默认按步骤执行；`rodski run --by-description` 强制按描述执行（没有描述的用例仍按步骤）。
+
+### 25.2 `<gui_step>` 步骤元素
+
+- 可出现在 `pre_process` / `test_case` / `post_process` 及 `if` / `elif` / `else` / `loop` / `scenario` 内；正文为非空自然语言任务，支持 `${变量}`。
+- 属性：`title`（可选，结果中写入 step 的 `model`）、`timeout`（正整数秒，覆盖 policy `budget.seconds_per_intent`）。不接受 `action` 等其他属性。
+- 结果：`<step action="gui_step" judged_by="ai">`；`gui_step` 不通过时中止所在阶段（与失败的 `test_step` 相同）。
+
+### 25.3 结论映射与退出码
+
+| gui-agent 结论 | rodski 状态 |
+|----------------|------------|
+| `passed` | PASS |
+| `failed` | FAIL（`ai_cause` 如 `not_achieved`） |
+| `error`（含 `inconclusive`）/ 未知结论 / SDK 异常 | ERROR |
+
+- ERROR 不受 `expect_fail` 反转；`GuiAgentError` 不在关键字重试白名单内（重试不会改变 AI 结论，也会重复外发截图）。
+- 用例级 `judged_by`：失败来自 AI 步骤或全部通过且有 AI 步骤 → `ai`；有 AI 步骤但失败来自规则步骤 → `rule`；未用 gui-agent 的用例不写该属性。
+- **退出码仍只有 0 / 1**：有 FAIL 或 ERROR 即 1（v11.13.0 起 ERROR 计入失败；`--output` JSON 的 `summary.errors` 同步增加）。
+
+### 25.4 轨迹
+
+- 目录：`<结果目录>/case/<用例文件相对路径>/gui_agent/<step-id>/`；`step-id` = `<case_id>-<pre|test|post>-<序号>`，描述模式为 `<case_id>-description`。
+- 保留策略 `gui_agent.keep_trace`：`failed`（默认，只保留不通过步骤的轨迹）/ `all` / `none`。保留的路径写入 `agent_trace`。
+
+### 25.5 截图外发授权
+
+- 只看环境变量 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS`：值严格等于 `1` 才授权。未授权时 rodski **不调用 SDK**，直接判 ERROR，`ai_cause=no_egress`。适用于 `gui_step`、描述执行、`vision` 经 `gui_agent` 后端或 `gui_agent` 驱动的定位。
+- rodski 不读取、不记录模型服务的 Key 与地址（`GUI_AGENT_MODEL_*` 由 SDK 自己读）。
+
+### 25.6 globalvalue `gui_agent` 组 → policy
+
+| 变量 | 含义 / 转换 |
+|------|-------------|
+| `platform` | `linux`/`ubuntu`、`macos`、`windows`、`android`；缺省按本机；未知值报错 |
+| `serial` | Android 设备序列号 |
+| `allowed_apps` | `别名=启动命令 参数;别名2=命令` → `apps` |
+| `allowed_hosts`（或 `url_hosts`） | 逗号分隔 → `network.url_hosts` |
+| `allowed_keys` | 逗号分隔 → `keys.allowed` |
+| `max_steps` / `max_seconds` / `max_model_calls` / `max_invalid_actions` | → `budget.steps_per_intent` / `seconds_per_intent` / `model_calls_per_run` / `invalid_actions` |
+| `require_launch_window` | 布尔 → `window.require_launch` |
+| `policy_file` | 策略 TOML（相对模块目录），作为基础，组内变量覆盖；需 Python ≥ 3.11 |
+| `keep_trace` | §25.4 |
+| `perception_backend` | `gui_agent` 时 `vision` 定位走 gui-agent（§2.6.5） |
+
+未知变量、非法数值 / 布尔、未知平台在**启动驱动前**报错（ERROR，`ai_cause=config`）。什么都没配时 policy 为 `None`（SDK 默认策略）。
+
+### 25.7 `driver_type="gui_agent"`
+
+- `model.xsd` `DriverType` 新增 `gui_agent`；`DriverFactory`、`ModelParser`、能力解析均已登记。**未知 `driver_type` 加载模型即报 `ModelParseError`**（列出可选值）。
+- 驱动 `drivers/gui_agent_driver.py`：截图与坐标动作经 SDK `open_io(platform, serial=...)`；定位器只支持 `vision`（SDK `locate`，需外发授权）与 `vision_bbox`；`launch` 启动应用；不支持 `navigate` / `hover` / `get` 读文本 / `select`（报错并提示改写）。
+- `gui_agent` 驱动的用例并行（`--workers`）时回退为顺序执行；含 `<gui_step>` / `<description>` 的用例文件同样回退。
+
+### 25.8 执行能力
+
+用例满足以下任一条件时需要 `gui-<os>` 能力（`<os>` 取 `gui_agent.platform`，缺省 `linux`，即 `gui-linux`）：模型 `driver_type=gui_agent`；用例含 `<gui_step>` 或按描述执行；`perception_backend=gui_agent`。实现：`core/capability.py`。
+
+### 25.9 安装
+
+`pip install "rodski[gui-agent]"`（= `rodski-gui-agent>=0.3,<0.4`，需要 Python ≥ 3.11）。未安装时相关步骤 ERROR（`ai_cause=config`），信息含安装提示，不抛 ImportError 栈。
 
 ---
 
