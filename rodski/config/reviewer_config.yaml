@@ -3,7 +3,9 @@
 
 # API 配置
 api_base: "http://code.casstime.ai"
-api_key: "sk-f3tf9sUywnTBNbkQesLsaEE5Abtz1vZX88Sqvqm5MG7cGg3w"
+# v11.13.0（R0-1）：不再在配置文件中写明文 Key。运行时依次读环境变量
+# RODSKI_REVIEWER_API_KEY → OPENAI_API_KEY；此处留空即可。
+api_key: ""
 model: "gpt-5.4"
 temperature: 0.1
 max_tokens: 2000
