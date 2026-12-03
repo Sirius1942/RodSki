@@ -76,7 +76,16 @@ class AppiumDriver(BaseDriver):
         # 录像状态
         self._recording_active = False
         self._recording_target_path: Optional[str] = None
+        # close() 时补停录像落盘的文件（执行器随后 stop 时据此登记）
+        self._recording_saved_path: Optional[str] = None
+        # start_recording_screen 的 timeLimit（秒）。Appium 默认 180s 会截断长用例；
+        # 执行器按 recording.appium_time_limit 设置，Android 上限 1800。
+        self.recording_time_limit: int = self.DEFAULT_RECORDING_TIME_LIMIT
         logger.info("Appium 驱动初始化成功")
+
+    # Appium Android screenrecord 的 timeLimit 上限为 1800 秒
+    DEFAULT_RECORDING_TIME_LIMIT = 1800
+    MAX_RECORDING_TIME_LIMIT = 1800
 
     def launch(self, **kwargs) -> None:
         """启动应用"""
@@ -84,6 +93,10 @@ class AppiumDriver(BaseDriver):
 
     def close(self) -> None:
         if self.driver:
+            # 录像未停止就 quit 会丢失整段录像：先停止并落盘（执行器随后 stop 时登记该文件）
+            if getattr(self, "_recording_active", False):
+                saved = self.stop_case_recording()
+                self._recording_saved_path = saved
             logger.info("关闭 Appium 驱动")
             self.driver.quit()
 
@@ -642,13 +655,14 @@ class AppiumDriver(BaseDriver):
             if target and not str(target).lower().endswith(".mp4"):
                 target = str(_Path(target).with_suffix(".mp4"))
             self._recording_target_path = target
+            self._recording_saved_path = None
 
-            options: Dict[str, Any] = {}
+            options: Dict[str, Any] = {"timeLimit": self._recording_time_limit_seconds()}
             if video_size and str(video_size).lower() not in ("screen", ""):
                 options["videoSize"] = str(video_size)
             self.driver.start_recording_screen(**options)
             self._recording_active = True
-            logger.info(f"Appium 原生录屏已启动: {target}")
+            logger.info(f"Appium 原生录屏已启动: {target}（timeLimit={options['timeLimit']}s）")
             return target
         except Exception as e:
             logger.warning(f"Appium 录屏启动失败: {e}")
@@ -656,23 +670,43 @@ class AppiumDriver(BaseDriver):
             self._recording_target_path = None
             return None
 
+    def _recording_time_limit_seconds(self) -> int:
+        """录屏 timeLimit：取 recording_time_limit，非法值回落默认，超过上限截到上限。"""
+        try:
+            value = int(getattr(self, "recording_time_limit", self.DEFAULT_RECORDING_TIME_LIMIT))
+        except (TypeError, ValueError):
+            value = self.DEFAULT_RECORDING_TIME_LIMIT
+        if value <= 0:
+            value = self.DEFAULT_RECORDING_TIME_LIMIT
+        return min(value, self.MAX_RECORDING_TIME_LIMIT)
+
     def stop_case_recording(self, case_id: str = "",
                             target_path: Optional[str] = None) -> Optional[str]:
         """停止用例录屏，base64 解码落盘为 mp4。
 
         Returns:
-            实际保存的文件路径；失败返回 None
+            实际保存的文件路径；失败（含 stop_recording_screen 报错、无录像数据）返回 None，
+            不返回未写盘的目标路径。录像已在 close() 时停止并保存的，返回该文件。
         """
-        if not self._recording_active:
-            return self._recording_target_path
+        if not getattr(self, "_recording_active", False):
+            saved = getattr(self, "_recording_saved_path", None)
+            self._recording_saved_path = None
+            if saved:
+                from pathlib import Path as _Path
+                if _Path(saved).is_file():
+                    return saved
+            return None
+        target = target_path or self._recording_target_path
         try:
             import base64
             from pathlib import Path as _Path
             b64 = self.driver.stop_recording_screen()
             self._recording_active = False
-            target = target_path or self._recording_target_path
             if not target:
                 logger.warning("Appium 录屏停止：无目标路径")
+                return None
+            if not b64:
+                logger.warning("Appium 录屏停止：未返回录像数据，不保存")
                 return None
             target = str(target)
             if not target.lower().endswith(".mp4"):
@@ -681,10 +715,11 @@ class AppiumDriver(BaseDriver):
             with open(target, "wb") as f:
                 f.write(base64.b64decode(b64))
             logger.info(f"Appium 录屏已保存: {target}")
-            self._recording_target_path = None
             return target
         except Exception as e:
-            logger.warning(f"Appium 录屏停止失败: {e}")
+            logger.warning(f"Appium 录屏停止失败（不登记录像文件）: {e}")
             self._recording_active = False
-            return self._recording_target_path
+            return None
+        finally:
+            self._recording_target_path = None
 

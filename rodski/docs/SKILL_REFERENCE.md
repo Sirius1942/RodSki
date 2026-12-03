@@ -423,7 +423,7 @@ key 不存在会抛 `InvalidParameterError`。
 
 ### 3.3 screenshot - 截图
 
-**用途**: 保存当前页面截图
+**用途**: 保存当前活跃驱动的截图（Web 页面 / 手机 App / 桌面应用，跟随上一个 UI 步骤实际使用的驱动）
 
 **语法**:
 ```xml
@@ -434,6 +434,8 @@ key 不存在会抛 `InvalidParameterError`。
 ```xml
 <test_step action="screenshot" model="" data="login_page.png"/>
 ```
+
+**输出位置**（v11.13.1）: 相对文件名写入本用例结果目录的 `screenshots/` 下（含 `..` 越出目录时只取文件名），`data` 为空时自动命名 `screenshot_<时间戳>.png`，绝对路径原样使用；文件登记在 result.xml 该步骤的 `screenshot` 属性上。
 
 ---
 

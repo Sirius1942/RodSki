@@ -28,6 +28,8 @@ DEFAULTS = {
         "event_timeline": False,
         "monitor_id": None,
         "video_size": "screen",
+        # v11.13.1：Appium 录屏 timeLimit（秒）；Appium 上限 1800，超出按 1800
+        "appium_time_limit": 1800,
     },
     # v11.6.0：None 表示沿用 globalvalue DefaultValue.SessionMode / EvidenceMode（再缺省为
     # isolated / full）；CLI --session-mode / --evidence 写入这里覆盖
