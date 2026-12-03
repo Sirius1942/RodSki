@@ -27,8 +27,9 @@ HARMONY = "harmony"
 HDC_HINT = "  排查: hdc list targets       （确认设备已连接、已开启开发者模式与 USB 调试）"
 
 HDC_INSTALL_HINT = (
-    "未找到 hdc（鸿蒙设备调试工具）。请安装 DevEco Studio 或 HarmonyOS command-line-tools，"
-    "并把 hdc 所在目录（通常是 <SDK>/default/openharmony/toolchains）加入 PATH，"
+    "未找到 hdc（鸿蒙设备调试工具）。可执行 rodski 仓库的 scripts/install_hdc.sh 自动下载安装"
+    "（默认装到 ~/.rodski/harmony），或安装 DevEco Studio / command-line-tools 后"
+    "把 hdc 所在目录（通常是 <SDK>/default/openharmony/toolchains）加入 PATH，"
     "或设置环境变量 HM_SDK_HOME 指向 SDK 根目录"
 )
 
@@ -49,24 +50,31 @@ _SDK_HDC_PATTERNS = (
 )
 
 
+# scripts/install_hdc.sh 的默认安装目录（可用 HDC_HOME 改），服务方式启动时 PATH 里可能没有它
+DEFAULT_HDC_HOME = os.path.join("~", ".rodski", "harmony")
+
+
 class HarmonyDeviceError(Exception):
     """鸿蒙设备选择失败（hdc 缺失、无设备、设备不在线、多台未指定）。"""
 
 
 def find_hdc() -> Optional[str]:
-    """返回 hdc 可执行文件路径：先 PATH，再 ``$HM_SDK_HOME`` 下的 toolchains；找不到返回 None。"""
+    """返回 hdc 可执行文件路径：先 PATH，再 ``$HM_SDK_HOME``，最后 install_hdc.sh 的安装目录
+    （``$HDC_HOME``，默认 ``~/.rodski/harmony``）下的 toolchains；找不到返回 None。"""
     found = shutil.which("hdc")
     if found:
         return found
-    sdk_home = os.environ.get("HM_SDK_HOME", "").strip()
-    if not sdk_home:
-        return None
-    for pattern in _SDK_HDC_PATTERNS:
-        for name in ("hdc", "hdc.exe"):
-            pat = pattern[:-len("hdc")] + name
-            for candidate in sorted(glob.glob(os.path.join(sdk_home, pat))):
-                if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                    return candidate
+    homes = [
+        os.environ.get("HM_SDK_HOME", "").strip(),
+        os.path.expanduser(os.environ.get("HDC_HOME", "").strip() or DEFAULT_HDC_HOME),
+    ]
+    for sdk_home in filter(None, homes):
+        for pattern in _SDK_HDC_PATTERNS:
+            for name in ("hdc", "hdc.exe"):
+                pat = pattern[:-len("hdc")] + name
+                for candidate in sorted(glob.glob(os.path.join(sdk_home, pat))):
+                    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                        return candidate
     return None
 
 

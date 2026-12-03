@@ -171,12 +171,25 @@ def test_find_hdc_from_hm_sdk_home(tmp_path, monkeypatch):
     tool.write_text("#!/bin/sh\n")
     tool.chmod(0o755)
     monkeypatch.setattr(hd.shutil, "which", lambda name: None)
+    monkeypatch.setenv("HDC_HOME", str(tmp_path / "empty"))
     monkeypatch.setenv("HM_SDK_HOME", str(tmp_path))
     assert hd.find_hdc() == str(tool)
     monkeypatch.delenv("HM_SDK_HOME")
     assert hd.find_hdc() is None
-    with pytest.raises(hd.HarmonyDeviceError, match="HM_SDK_HOME"):
+    with pytest.raises(hd.HarmonyDeviceError, match="install_hdc.sh"):
         hd.ensure_hdc_on_path()
+
+
+def test_find_hdc_from_install_script_home(tmp_path, monkeypatch):
+    """scripts/install_hdc.sh 装到 $HDC_HOME/toolchains，PATH 里没有时也能找到。"""
+    tool = tmp_path / "toolchains" / "hdc"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    monkeypatch.setattr(hd.shutil, "which", lambda name: None)
+    monkeypatch.delenv("HM_SDK_HOME", raising=False)
+    monkeypatch.setenv("HDC_HOME", str(tmp_path))
+    assert hd.find_hdc() == str(tool)
 
 
 # ── 依赖缺失 / 设备选择报错 ─────────────────────────────────────────
