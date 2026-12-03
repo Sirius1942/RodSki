@@ -23,15 +23,20 @@ INSTALL_HINT = 'pip install "rodski[gui-agent]"（gui-agent 需要 Python >= 3.1
 GROUP = "gui_agent"
 BACKEND_NAME = "gui_agent"
 
-# 平台写法 → SDK 平台名（windows / android / ubuntu / macos）
+# 平台写法 → SDK 平台名（windows / android / ubuntu / macos / harmony）
 _PLATFORM_ALIASES = {
     "linux": "ubuntu", "ubuntu": "ubuntu",
     "mac": "macos", "macos": "macos", "darwin": "macos", "osx": "macos",
     "windows": "windows", "win": "windows", "win32": "windows",
     "android": "android",
+    # v11.14.0：鸿蒙 HarmonyOS NEXT 手机（SSPEC-010 C-1 / C-5，需 rodski-gui-agent >= 0.4.0.0）
+    "harmony": "harmony",
 }
 # SDK 平台名 → 能力词表中的操作系统名（工厂能力 gui-linux 等）
-_CAPABILITY_OS = {"ubuntu": "linux", "macos": "macos", "windows": "windows", "android": "android"}
+_CAPABILITY_OS = {"ubuntu": "linux", "macos": "macos", "windows": "windows", "android": "android",
+                  "harmony": "harmony"}
+# 有设备号概念的平台：gui_agent.serial 未填时继承 rodski 的设备号 Mobile.UDID（SSPEC-010 C-2）
+DEVICE_PLATFORMS = ("android", "harmony")
 
 TRACE_MODES = ("failed", "all", "none")
 
@@ -132,7 +137,7 @@ def normalize_platform(value: Optional[str]) -> str:
             raw = "linux"
     platform = _PLATFORM_ALIASES.get(raw)
     if platform is None:
-        raise GuiAgentError(f"gui_agent.platform={value!r} 不支持，可选: linux/ubuntu, macos, windows, android",
+        raise GuiAgentError(f"gui_agent.platform={value!r} 不支持，可选: linux/ubuntu, macos, windows, android, harmony",
                             status="error", cause="config")
     return platform
 
@@ -141,8 +146,22 @@ def resolve_platform(global_vars: Optional[Mapping[str, Any]]) -> str:
     return normalize_platform(gui_group(global_vars).get("platform"))
 
 
+def resolve_serial(global_vars: Optional[Mapping[str, Any]], platform: Optional[str] = None) -> Optional[str]:
+    """gui-agent 的设备号（SSPEC-010 C-2）：``gui_agent.serial`` 优先，未填时继承 ``Mobile.UDID``
+    （CLI ``--udid`` / 工厂下发都写在这里）。只对 android / harmony 生效，其他平台返回 None。"""
+    platform = platform or resolve_platform(global_vars)
+    if platform not in DEVICE_PLATFORMS:
+        return None
+    serial = str(gui_group(global_vars).get("serial") or "").strip()
+    if not serial:
+        mobile = (global_vars or {}).get("Mobile") or {}
+        if isinstance(mobile, Mapping):
+            serial = str(mobile.get("UDID") or "").strip()
+    return serial or None
+
+
 def capability_os(global_vars: Optional[Mapping[str, Any]]) -> str:
-    """能力名中的操作系统部分（gui-linux / gui-macos / gui-windows / gui-android）。"""
+    """能力名中的操作系统部分（gui-linux / gui-macos / gui-windows / gui-android / gui-harmony）。"""
     try:
         platform = resolve_platform(global_vars)
     except GuiAgentError:
@@ -287,13 +306,33 @@ def run_gui_task(text: str, *, global_vars: Optional[Mapping[str, Any]], output_
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     kwargs: Dict[str, Any] = {"platform": platform, "policy": policy, "output_dir": str(out), "run_id": run_id}
+    owned_io = None
+    serial = resolve_serial(global_vars, platform) if io is None else None
     if io is not None:
         kwargs["io"] = io
+    elif serial:
+        # v11.14.0：透传设备号。SDK >= 0.4 的 run_task 直接收 serial；旧 SDK 没有该参数时
+        # 先 open_io(platform, serial=...) 再把通道交给 run_task（用完由 rodski 关闭）。
+        if _accepts_kwarg(sdk.run_task, "serial"):
+            kwargs["serial"] = serial
+        else:
+            try:
+                owned_io = sdk.open_io(platform, serial=serial)
+            except Exception as exc:
+                raise GuiAgentError(f"gui-agent 打开 {platform} I/O 通道失败（设备号 {serial}）: {exc}",
+                                    status="error", cause="io_error", trace=out) from exc
+            kwargs["io"] = owned_io
     try:
         outcome = sdk.run_task(str(text), **kwargs)
     except Exception as exc:  # SDK 约定不抛异常；防御性兜底
         raise GuiAgentError(f"gui-agent run_task 异常: {type(exc).__name__}: {exc}", status="error",
                             cause="execution_error", trace=out) from exc
+    finally:
+        if owned_io is not None and hasattr(owned_io, "close"):
+            try:
+                owned_io.close()
+            except Exception as exc:  # pragma: no cover - 关闭失败不影响结论
+                logger.debug(f"关闭 gui-agent I/O 通道失败（忽略）: {exc}")
     status = str(_outcome_field(outcome, "status", "") or "").strip().lower()
     cause = _outcome_field(outcome, "cause") or None
     reason = str(_outcome_field(outcome, "reason", "") or "")
@@ -310,6 +349,15 @@ def run_gui_task(text: str, *, global_vars: Optional[Mapping[str, Any]], output_
         cause = cause or "execution_error"
     raise GuiAgentError(f"gui-agent 无法给出结论（{cause or 'error'}）: {reason}".rstrip(": "),
                         status="error", cause=cause or "execution_error", trace=trace)
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    import inspect
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
 def finalize_trace(trace_dir: Optional[Union[str, Path]], *, passed: bool, mode: str) -> Optional[Path]:

@@ -1,6 +1,6 @@
 # RodSki 核心设计约束
 
-**版本**: v11.13.0
+**版本**: v11.14.0
 **日期**: 2026-11-20
 
 本文档记录 RodSki 框架的核心设计决策与约束规则，所有后续开发必须遵循。
@@ -13,6 +13,7 @@
 
 | 版本 | 日期 | 主要变更 |
 |------|------|---------|
+| v11.14.0 | 2026-12-03 | 鸿蒙 HarmonyOS NEXT 适配（REQ-019 / SREQ-010 / SSPEC-010；17 个关键字、`result.xsd` 不变）：`driver_type` / `Mobile.Platform` / `location@platform` / `--platform` / `gui_agent.platform` 新增 `harmony`，不认识的平台名报「不支持的平台」，不再退回 android（§11.1）；`app://harmony/{bundleName}[/{abilityName}]`（§1.3）；`model.xsd` 新增定位类型 `desc` / `description` / `type`（鸿蒙专用，§2.5.1）；HarmonyDriver（hmdriver2，可选依赖 `rodski[harmony]`）；设备号为 hdc 连接键，只有一台在线时自动选用；gui_step 后鸿蒙连接失效自动重连一次 |
 | v11.13.0 | 2026-11-20 | GUI Agent 集成（REQ-018 / SSPEC-001-D，§25 新增；17 个关键字不变）：`case.xsd` 新增 `<description format="markdown">` 与 `<gui_step title timeout>`，只有描述的用例整条交 gui-agent 执行，`rodski run --by-description` 强制按描述执行；`model.xsd` `driver_type` 新增 `gui_agent`，未知 `driver_type` 加载即报错；感知后端 `gui_agent`（entry point，只在显式指定时使用）；多定位器 E-7 两层兜底（§2.5.4）；`result.xsd` 新增 `judged_by` / `ai_cause` / `agent_trace`；ERROR 计入退出码 1；截图外发须 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`；能力 `gui-<os>`；`rodski[gui-agent]` 可选依赖 |
 | v11.9.0 | 2026-10-19 | 计划级数据驱动（§7.8 新增，不新增关键字，`case.xsd` 不变）：`plan.xsd` `<case data_driven="表名">`；`data.sqlite` 新增 `table_kind='driver'` 数据驱动表（计划 / 用例 / 步骤对应关系表，只存 DataID）；用例保留基础 DataID，按 `表名.基础DataID` 列替换；实例 `用例ID[DataID]` 隔离；`--data-id` / `--exclude-data-id` 实例过滤可与 `@plan_id` 同用 |
 | v11.11.0 | 2026-10-28 | 测试计划测试套与分发清单（REQ-016，§7.9 新增，不新增关键字，`case.xsd` 不变）：`plan.xsd` 新增 `<suite id title execute tags>` 与 `test_plan@max_parallel`；**套内顺序执行、套与套之间可并发分配**；用例能力 `requires`（web/android/ios/desktop）按整条用例聚合，混合用例不拆分；数据驱动实例跟随模板用例所在套；`rodski plan compile` 输出分发清单 `rodski.plan-manifest/1`（含 digest）；`rodski run @plan --suite / --expect-digest`；`--workers` 按套调度并受 `max_parallel` 限制（§23.3）；设备队列的调度单元从计划改为测试套，无需设备的套由本地 worker 执行（§11.5） |
@@ -81,6 +82,8 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 - `app://android/{package}/{activity}` — 启动 Android App 指定 Activity
 - `app://android/{package}` — 启动 Android App 默认 Activity
 - `app://ios/{bundleId}` — 启动 iOS App
+- `app://harmony/{bundleName}/{abilityName}` — 启动鸿蒙应用指定 Ability（v11.14.0）
+- `app://harmony/{bundleName}` — 启动鸿蒙应用主 Ability（v11.14.0）
 
 **约束**：
 - `navigate` 替代了 `open`（已废弃）
@@ -287,6 +290,8 @@ RodSki 的定位器类型以 `rodski/schemas/model.xsd` 的 `LocatorType` 枚举
 | `field` | 字段映射 | 接口请求字段 | 用于接口 body/query |
 | `predicate` | iOS NSPredicate 字符串 | **iOS 专用**，映射 Appium `IOS_PREDICATE` | `<location type="predicate" platform="ios">label == '登录'</location>` |
 | `class_chain` | iOS XCUITest Class Chain | **iOS 专用**，映射 Appium `IOS_CLASS_CHAIN` | `<location type="class_chain" platform="ios">**/XCUIElementTypeButton[`label == '登录'`]</location>` |
+| `desc` / `description` | 控件描述 | **鸿蒙专用**（v11.14.0），映射 hmdriver2 `description` | `<location type="desc" platform="harmony">提交</location>` |
+| `type` | 控件类型 | **鸿蒙专用**（v11.14.0），映射 hmdriver2 `type`；鸿蒙下 `class` 等价于 `type` | `<location type="type" platform="harmony">Button</location>` |
 | `page` | 页面属性名 | **Web 专用**（v11.6.0），值只能是 `url` / `title` / `path` / `dialog`，不定位 DOM 元素，见 §2.5.6 | `<location type="page">path</location>` |
 
 **iOS 专用定位器说明（v7.2.x，WI-55）**：
@@ -365,7 +370,7 @@ RodSki 的定位器类型以 `rodski/schemas/model.xsd` 的 `LocatorType` 枚举
 1. 所有定位器使用 `<location type="类型">值</location>` 格式
 2. `type` 属性必须为 LocatorType 枚举值之一
 3. 值写在 location 标签内容中
-4. `<location>` 可选属性：`priority`（§2.5.4）、`platform`（android/ios）、`item`、`frame`（v11.6.0，iframe 内定位，§2.5.6）。这些属性只修饰定位方式，不改变「`<location>` 子节点是唯一格式」这一约束
+4. `<location>` 可选属性：`priority`（§2.5.4）、`platform`（android/ios/harmony）、`item`、`frame`（v11.6.0，iframe 内定位，§2.5.6）。这些属性只修饰定位方式，不改变「`<location>` 子节点是唯一格式」这一约束
 
 **约束规则**：
 ```xml
@@ -2164,15 +2169,18 @@ xmllint --noout --schema rodski/schemas/model.xsd model/model.xml
 |------------|------|---------|
 | `android` | Android 设备（Appium + UiAutomator2） | Android 真机 / AVD |
 | `ios` | iOS 设备（Appium + XCUITest） | iPhone / iPad 真机 / Simulator |
-| `mobile` | 平台无关移动端标记，运行期通过 `globalvalue.xml Mobile.Platform` 解析为 `android` 或 `ios` | 跨平台共用模型 |
+| `harmony` | 鸿蒙 HarmonyOS NEXT 手机（hmdriver2 + hdc，v11.14.0） | 鸿蒙 NEXT 真机 / 模拟器 |
+| `mobile` | 平台无关移动端标记，运行期通过 `globalvalue.xml Mobile.Platform` 解析为 `android` / `ios` / `harmony` | 跨平台共用模型 |
 
 **`mobile` 平台解析规则（v7.0.0）**：
 
 运行期 `_resolve_mobile_platform()` 读取顺序：
-1. `--platform ios|android` CLI 参数（最高优先级；实现上由 CLI 写入 `Mobile.Platform` 覆盖 globalvalue）
+1. `--platform ios|android|harmony` CLI 参数（最高优先级；实现上由 CLI 写入 `Mobile.Platform` 覆盖 globalvalue）
 2. `globalvalue.xml` `Mobile.Platform` 组变量
 3. `globalvalue.xml` `DefaultValue.Platform` 变量
-4. 默认回退 `android`；非 `android` / `ios` 的值也回退 `android`
+4. 都未填时默认 `android`；填了 `android` / `ios` / `harmony` 以外的值报「不支持的平台」（v11.14.0 起，SSPEC-010 C-1；此前回退 `android`）
+
+**鸿蒙（v11.14.0，SSPEC-010）**：设备号为 `hdc list targets` 的连接键，来源 `--udid` > 工厂下发 > `Mobile.UDID`；只有一台在线时自动选用，多台在线未指定或指定的设备不在线时报错并列出在线设备号（C-2，`core/harmony_device.py`）。`Mobile.AppPackage` = bundleName，`Mobile.AppActivity` = abilityName（可空，C-4）。定位类型 id / text / desc|description / type|class / xpath 与视觉定位，其他类型报「鸿蒙不支持的定位类型」（C-3）。gui_step 之后第一次取鸿蒙驱动时先探活，失效自动重连一次（C-7，`keyword_engine.mark_gui_step_finished`）。依赖 `rodski[harmony]`（hmdriver2==1.4.4）懒导入，未安装只让鸿蒙用例失败。暂不支持 `select` 与驱动级录屏。
 
 **当前实现不一致（待修复：O14）**：多设备调度 `core/device_scheduler.py` 解析平台时只读 `Mobile.Platform`，不回退 `DefaultValue.Platform`。
 

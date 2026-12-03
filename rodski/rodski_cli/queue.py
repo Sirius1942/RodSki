@@ -75,8 +75,8 @@ def setup_parser(subparsers):
     p.add_argument("--devices", action="append", dest="devices", default=None,
                    help="显式设备池（UDID 或设备名，逗号分隔或多次传入）；"
                         "给定时跳过自动发现与 globalvalue 里的 Device* 配置")
-    p.add_argument("--platform", choices=["android", "ios"], default=None,
-                   help="设备平台（android/ios），缺省读 globalvalue.xml 的 Mobile.Platform")
+    p.add_argument("--platform", choices=["android", "ios", "harmony"], default=None,
+                   help="设备平台（android/ios/harmony），缺省读 globalvalue.xml 的 Mobile.Platform")
     p.add_argument("--max-parallel", type=int, default=None, dest="max_parallel",
                    help="最大并行 worker 数（默认 = 设备数）")
     p.add_argument("--list-devices", action="store_true", dest="list_devices",
@@ -88,7 +88,7 @@ def setup_parser(subparsers):
                    help="设备掉线时不把未完成的计划重新入队（默认重新入队一次）")
     p.add_argument("--allow-cross-platform-plan", action="store_true",
                    dest="allow_cross_platform_plan",
-                   help="放行同时需要 android 与 ios 模型的计划（默认拒绝）")
+                   help="放行同时需要多个移动平台（android / ios / harmony）模型的计划（默认拒绝）")
     p.add_argument("--suite", action="append", dest="suites", default=None, metavar="ID[,ID...]",
                    help="只调度指定测试套（逗号分隔或多次传入；需计划声明 <suite>）")
     p.add_argument("--local-slots", type=int, default=None, dest="local_slots",
@@ -147,9 +147,13 @@ def handle(args) -> int:
 
     # platform 推导：显式 > globalvalue.xml；显式给了设备但推不出平台时**必须**报错，
     # 猜平台等于拿错设备去跑（Android 的 UDID 给 iOS 用不会报错，只会建会话失败或打错机器）
-    platform = resolve_platform(module_dir, cli_platform, probe=not explicit_devices)
+    try:
+        platform = resolve_platform(module_dir, cli_platform, probe=not explicit_devices)
+    except ValueError as e:          # v11.14.0：Mobile.Platform 写了不认识的平台
+        print(f"错误: {e}", file=sys.stderr)
+        return 1
     if platform is None:
-        print("错误: 显式指定 --devices 时必须给出 --platform（android/ios）", file=sys.stderr)
+        print("错误: 显式指定 --devices 时必须给出 --platform（android/ios/harmony）", file=sys.stderr)
         return 1
 
     if getattr(args, "list_devices", False):

@@ -368,7 +368,7 @@ class SKIExecutor:
             return False
         # 移动端 / 桌面端驱动的 close 仍按原语义执行
         mobile = getattr(self.keyword_engine, "_desktop_drivers", {}) or {}
-        return not any(k in mobile for k in ("android", "ios"))
+        return not any(k in mobile for k in ("android", "ios", "harmony"))
 
     @staticmethod
     def _clear_run_auth_states() -> None:
@@ -1426,6 +1426,9 @@ class SKIExecutor:
             return None
         if mode == "screen":
             return mode
+        # 驱动声明不支持录屏（v11.14.0 鸿蒙驱动）：auto 下不录，避免误录本机桌面
+        if getattr(self.driver, "recording_unsupported", False) is True:
+            return None
         if mode in ("playwright", "appium"):
             # 显式指定驱动级后端，但 driver 还没就绪 → 推迟
             if not hasattr(self.driver, "start_case_recording"):
@@ -2196,6 +2199,11 @@ class SKIExecutor:
             self._record_step_entry(entry)
             logger.error(f"gui_step {title or step_id} → {entry['status'].upper()}: {exc}")
             raise
+        finally:
+            # SSPEC-010 C-7：gui_step 可能动过设备侧自动化服务，鸿蒙驱动下一次定位前先校验连接
+            mark = getattr(getattr(self, 'keyword_engine', None), 'mark_gui_step_finished', None)
+            if callable(mark):
+                mark()
         kept = gui_agent_bridge.finalize_trace(trace_dir, passed=True, mode=mode)
         entry.update({'status': 'ok', 'execution_time': round(time.time() - start, 3)})
         if kept:

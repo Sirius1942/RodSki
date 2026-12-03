@@ -8,6 +8,7 @@
 - AppiumDriver: 移动端自动化驱动
 - AndroidDriver: Android 平台驱动
 - IOSDriver: iOS 平台驱动
+- HarmonyDriver: 鸿蒙（HarmonyOS NEXT）平台驱动（hmdriver2，可选依赖 rodski[harmony]）
 """
 from .base_driver import BaseDriver
 
@@ -19,6 +20,7 @@ __all__ = [
     'AppiumDriver',
     'AndroidDriver',
     'IOSDriver',
+    'HarmonyDriver',
 ]
 
 _LAZY_IMPORTS = {
@@ -28,6 +30,7 @@ _LAZY_IMPORTS = {
     'AppiumDriver': '.appium_driver',
     'AndroidDriver': '.android_driver',
     'IOSDriver': '.ios_driver',
+    'HarmonyDriver': '.harmony_driver',
 }
 
 

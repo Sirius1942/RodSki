@@ -46,7 +46,7 @@ class DriverFactory:
     _driver_configs: Dict[str, Dict[str, Any]] = {}
 
     # 支持的驱动类型
-    SUPPORTED_DRIVER_TYPES = ["web", "interface", "windows", "macos", "android", "ios", "gui_agent"]
+    SUPPORTED_DRIVER_TYPES = ["web", "interface", "windows", "macos", "android", "ios", "harmony", "gui_agent"]
 
     @classmethod
     def get_driver(cls, driver_type: str, **kwargs) -> BaseDriver:
@@ -61,6 +61,7 @@ class DriverFactory:
                 - "interface": 接口自动化 (requests)
                 - "windows": Windows 桌面自动化 (Pywinauto)
                 - "macos": macOS 桌面自动化 (PyXA)
+                - "harmony": 鸿蒙 HarmonyOS NEXT 手机 (hmdriver2，v11.14.0)
                 - "gui_agent": 经 rodski-gui-agent I/O 通道驱动任意 GUI（v11.13.0）
             **kwargs: 传递给驱动构造函数的参数
 
@@ -123,6 +124,8 @@ class DriverFactory:
             return cls._create_android_driver(**kwargs)
         elif driver_type == "ios":
             return cls._create_ios_driver(**kwargs)
+        elif driver_type == "harmony":
+            return cls._create_harmony_driver(**kwargs)
         elif driver_type == "gui_agent":
             return cls._create_gui_agent_driver(**kwargs)
         else:
@@ -291,6 +294,22 @@ class DriverFactory:
             **{k: v for k, v in kwargs.items()
                if k not in ("device_name", "app_package", "app_activity", "server_url")},
         )
+
+    @classmethod
+    def _create_harmony_driver(cls, **kwargs) -> BaseDriver:
+        """创建鸿蒙驱动（hmdriver2，v11.14.0 / SSPEC-010）。
+
+        hmdriver2 在 HarmonyDriver 构造时才懒导入：未安装时抛 DriverError，提示
+        ``pip install 'rodski[harmony]'``；只影响鸿蒙用例。
+
+        Args:
+            udid: 设备号（hdc list targets 的连接键，可空：只有一台在线时自动选用）
+            app_package: bundleName（可选）
+            app_activity: abilityName（可选）
+        """
+        from ..drivers.harmony_driver import HarmonyDriver
+        allowed = ("udid", "serial", "app_package", "app_activity", "hdc_runner", "driver_cls")
+        return HarmonyDriver(**{k: v for k, v in kwargs.items() if k in allowed})
 
     @classmethod
     def _create_ios_driver(cls, **kwargs) -> BaseDriver:
