@@ -322,3 +322,97 @@ class TestAppiumDriverRecording:
         assert target.is_file()
         # close 已停录并落盘：之后执行器 finalize 拿到的是已保存文件
         assert drv.stop_case_recording("C1", str(target)) == str(target)
+
+
+# ── Appium 录屏分辨率回退（真机：荣耀 NTH-AN00 原生 1080x2340 编码器失败）─────────
+
+class TestAppiumVideoSizeFallback:
+    def _driver(self, platform="Android", screen="1080x2340", probe_data=""):
+        from rodski.drivers.appium_driver import AppiumDriver
+        drv = object.__new__(AppiumDriver)
+        drv.driver = Mock()
+        drv.driver.capabilities = {"platformName": platform, "deviceScreenSize": screen}
+        drv.driver.get_window_size = Mock(return_value={"width": 1080, "height": 2336})
+        # 第一次 stop 是探测，之后是正式录像
+        drv.driver.stop_recording_screen = Mock(side_effect=[probe_data, "bXA0"])
+        drv._recording_active = False
+        drv._recording_target_path = None
+        drv._recording_saved_path = None
+        drv._recording_size_decision = None
+        drv.recording_time_limit = 1800
+        drv.recording_video_size = "auto"
+        drv.RECORDING_PROBE_SECONDS = 0
+        return drv
+
+    def _start_kwargs(self, drv):
+        return [c.kwargs for c in drv.driver.start_recording_screen.call_args_list]
+
+    def test_probe_no_data_falls_back_to_720(self, tmp_path):
+        drv = self._driver(probe_data="")
+        assert drv.start_case_recording(str(tmp_path), "C1", str(tmp_path / "a.mp4"))
+        calls = self._start_kwargs(drv)
+        assert len(calls) == 2  # 探测一次 + 正式一次
+        assert "videoSize" not in calls[0]
+        assert calls[1]["videoSize"] == "720x1560" and calls[1]["timeLimit"] == 1800
+        assert drv.stop_case_recording("C1") == str(tmp_path / "a.mp4")
+        assert (tmp_path / "a.mp4").is_file()
+
+    def test_probe_cached_per_driver(self, tmp_path):
+        drv = self._driver(probe_data="")
+        drv.driver.stop_recording_screen = Mock(side_effect=["", "bXA0", "bXA0"])
+        drv.start_case_recording(str(tmp_path), "C1", str(tmp_path / "a.mp4"))
+        drv.stop_case_recording("C1")
+        drv.start_case_recording(str(tmp_path), "C2", str(tmp_path / "b.mp4"))
+        calls = self._start_kwargs(drv)
+        assert len(calls) == 3  # 第二个用例不再探测
+        assert calls[2]["videoSize"] == "720x1560"
+
+    def test_probe_with_data_keeps_native(self, tmp_path):
+        drv = self._driver(probe_data="bXA0")
+        drv.start_case_recording(str(tmp_path), "C1", str(tmp_path / "a.mp4"))
+        calls = self._start_kwargs(drv)
+        assert len(calls) == 2 and "videoSize" not in calls[1]
+        assert drv._recording_size_decision == ""
+
+    def test_probe_error_falls_back_using_window_size(self, tmp_path):
+        drv = self._driver(screen="")
+        drv.driver.stop_recording_screen = Mock(side_effect=[RuntimeError("encoder"), None, "bXA0"])
+        drv.start_case_recording(str(tmp_path), "C1", str(tmp_path / "a.mp4"))
+        # deviceScreenSize 缺失 → 用 window size 1080x2336 → 720x1557.3 → 偶数 1556
+        assert self._start_kwargs(drv)[-1]["videoSize"] == "720x1556"
+
+    def test_explicit_config_skips_probe(self, tmp_path):
+        drv = self._driver()
+        drv.recording_video_size = "720x1280"
+        drv.driver.stop_recording_screen = Mock(return_value="bXA0")
+        drv.start_case_recording(str(tmp_path), "C1", str(tmp_path / "a.mp4"))
+        calls = self._start_kwargs(drv)
+        assert len(calls) == 1 and calls[0]["videoSize"] == "720x1280"
+
+    def test_native_config_skips_probe(self, tmp_path):
+        drv = self._driver()
+        drv.recording_video_size = "native"
+        drv.start_case_recording(str(tmp_path), "C1", str(tmp_path / "a.mp4"))
+        calls = self._start_kwargs(drv)
+        assert len(calls) == 1 and "videoSize" not in calls[0]
+
+    def test_ios_not_probed(self, tmp_path):
+        drv = self._driver(platform="iOS", screen="1170x2532")
+        drv.start_case_recording(str(tmp_path), "C1", str(tmp_path / "a.mp4"))
+        calls = self._start_kwargs(drv)
+        assert len(calls) == 1 and "videoSize" not in calls[0]
+
+    def test_small_screen_no_fallback_and_landscape(self):
+        drv = self._driver(screen="720x1280")
+        assert drv._fallback_video_size() is None
+        drv.driver.capabilities["deviceScreenSize"] = "2340x1080"
+        assert drv._fallback_video_size() == "1560x720"
+
+    def test_executor_passes_configured_video_size(self, tmp_path):
+        web, mob = _idle_web_driver(), _appium_driver()
+        ex = _executor(tmp_path, web, mob, recording=True)
+        ex.execute_case(_case("TC_VS0", [NAV_APP]))
+        assert mob.recording_video_size == "auto"
+        ex.config.config["recording"]["appium_video_size"] = "720x1560"
+        ex.execute_case(_case("TC_VS1", [NAV_APP]))
+        assert mob.recording_video_size == "720x1560"

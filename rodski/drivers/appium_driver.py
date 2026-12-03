@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover - 以 rodski/ 为根运行
         DriverError, DriverStoppedError, ElementNotFoundError, ElementNotInteractableError,
         StaleElementError, TimeoutError as DriverTimeoutError, is_critical_error,
     )
+import re
 import time
 import logging
 
@@ -32,6 +33,9 @@ _AM_START_FAILURE_MARKERS = (
     "SecurityException",
     "Exception occurred while executing",
 )
+
+# 录屏 videoSize 形如 "720x1560"
+_VIDEO_SIZE_RE = re.compile(r"^(\d{2,5})x(\d{2,5})$")
 
 # 定位器类型到 AppiumBy 的映射
 _LOCATOR_MAP = {
@@ -81,11 +85,20 @@ class AppiumDriver(BaseDriver):
         # start_recording_screen 的 timeLimit（秒）。Appium 默认 180s 会截断长用例；
         # 执行器按 recording.appium_time_limit 设置，Android 上限 1800。
         self.recording_time_limit: int = self.DEFAULT_RECORDING_TIME_LIMIT
+        # 录屏分辨率（执行器按 recording.appium_video_size 设置）：auto=Android 首次录屏前探测，
+        # native=原生不探测，"720x1560" 等=显式指定
+        self.recording_video_size: str = "auto"
+        # 探测结论（每个驱动实例只探测一次）：None=未探测，""=原生可用，"WxH"=降分辨率
+        self._recording_size_decision: Optional[str] = None
         logger.info("Appium 驱动初始化成功")
 
     # Appium Android screenrecord 的 timeLimit 上限为 1800 秒
     DEFAULT_RECORDING_TIME_LIMIT = 1800
     MAX_RECORDING_TIME_LIMIT = 1800
+    # 部分 Android 设备原生分辨率录屏编码器直接失败（screenrecord Encoder failed err=-38，
+    # 停止时无数据），回退为短边 720、按屏幕比例取偶数的分辨率
+    RECORDING_FALLBACK_SHORT_SIDE = 720
+    RECORDING_PROBE_SECONDS = 1.0
 
     def launch(self, **kwargs) -> None:
         """启动应用"""
@@ -658,17 +671,101 @@ class AppiumDriver(BaseDriver):
             self._recording_saved_path = None
 
             options: Dict[str, Any] = {"timeLimit": self._recording_time_limit_seconds()}
-            if video_size and str(video_size).lower() not in ("screen", ""):
-                options["videoSize"] = str(video_size)
+            size = self._resolve_recording_video_size(video_size)
+            if size:
+                options["videoSize"] = size
             self.driver.start_recording_screen(**options)
             self._recording_active = True
-            logger.info(f"Appium 原生录屏已启动: {target}（timeLimit={options['timeLimit']}s）")
+            logger.info(f"Appium 原生录屏已启动: {target}（timeLimit={options['timeLimit']}s，"
+                        f"videoSize={options.get('videoSize', '原生')}）")
             return target
         except Exception as e:
             logger.warning(f"Appium 录屏启动失败: {e}")
             self._recording_active = False
             self._recording_target_path = None
             return None
+
+    @staticmethod
+    def _parse_wxh(value: Any) -> Optional[Tuple[int, int]]:
+        m = _VIDEO_SIZE_RE.match(str(value or "").strip().lower())
+        if not m:
+            return None
+        w, h = int(m.group(1)), int(m.group(2))
+        return (w, h) if w > 0 and h > 0 else None
+
+    def _is_android(self) -> bool:
+        try:
+            caps = getattr(self.driver, "capabilities", None) or {}
+            name = str(caps.get("platformName") or caps.get("platform_name") or "").lower()
+        except Exception:  # noqa: BLE001
+            name = ""
+        if name:
+            return name == "android"
+        return "android" in type(self).__name__.lower()
+
+    def _resolve_recording_video_size(self, video_size: Any = None) -> Optional[str]:
+        """本次录屏的 videoSize：显式配置 > 执行器传入的 WxH > Android 探测结论 > 原生（None）。"""
+        configured = str(getattr(self, "recording_video_size", "auto") or "auto").strip().lower()
+        if self._parse_wxh(configured):
+            return configured
+        if configured in ("native", "screen"):
+            return None
+        if self._parse_wxh(video_size):
+            return str(video_size).strip().lower()
+        if not self._is_android():
+            return None  # iOS 等：保持原生，不探测
+        if getattr(self, "_recording_size_decision", None) is None:
+            self._recording_size_decision = self._probe_recording_size()
+        return self._recording_size_decision or None
+
+    def _probe_recording_size(self) -> str:
+        """首次录屏前短探测：原生分辨率录约 1s，有数据→""（原生），无数据 / 报错→降分辨率。"""
+        data = None
+        try:
+            self.driver.start_recording_screen(timeLimit=5)
+            time.sleep(self.RECORDING_PROBE_SECONDS)
+            data = self.driver.stop_recording_screen()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Appium 录屏探测失败（按降分辨率处理）: {e}")
+            try:
+                self.driver.stop_recording_screen()
+            except Exception:  # noqa: BLE001
+                pass
+        if data:
+            logger.info("Appium 录屏探测：原生分辨率可用")
+            return ""
+        fallback = self._fallback_video_size()
+        if fallback:
+            logger.warning(f"Appium 录屏探测：原生分辨率无录像数据，改用 videoSize={fallback}")
+            return fallback
+        logger.warning("Appium 录屏探测：原生分辨率无录像数据，且取不到屏幕尺寸，仍按原生录制")
+        return ""
+
+    def _fallback_video_size(self) -> Optional[str]:
+        """短边 720、长边按屏幕比例取偶数；屏幕短边不超过 720 时无需降分辨率（返回 None）。"""
+        size = None
+        try:
+            caps = getattr(self.driver, "capabilities", None) or {}
+            size = self._parse_wxh(caps.get("deviceScreenSize"))
+        except Exception:  # noqa: BLE001
+            size = None
+        if size is None:
+            try:
+                win = self.driver.get_window_size()
+                size = (int(win["width"]), int(win["height"]))
+            except Exception:  # noqa: BLE001
+                return None
+        w, h = size
+        short = self.RECORDING_FALLBACK_SHORT_SIDE
+        if w <= 0 or h <= 0 or min(w, h) <= short:
+            return None
+        if w <= h:
+            long_side = int(round(h * short / w))
+            long_side -= long_side % 2
+            return f"{short}x{long_side}"
+        long_side = int(round(w * short / h))
+        long_side -= long_side % 2
+        return f"{long_side}x{short}"
 
     def _recording_time_limit_seconds(self) -> int:
         """录屏 timeLimit：取 recording_time_limit，非法值回落默认，超过上限截到上限。"""

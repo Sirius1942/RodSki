@@ -8,6 +8,7 @@
 - **截图跟随当前活跃驱动**：步骤截图、失败截图、`screenshot` 关键字都对当前步骤实际使用的驱动取证（手机用例为 Appium 驱动，混合用例跟随每步的驱动）。纯手机用例不再为截图拉起 Playwright 空白浏览器；录像关闭时手机步骤截图照常产出。
 - **录像跟随手机驱动**：纯手机用例不再启动 Playwright 录像；手机驱动已缓存时，后续每个用例开始即在该驱动上启动录像（此前只有首个用例在驱动创建时补启动）。
 - **Appium 录屏**：`start_recording_screen` 下发 `timeLimit`（`recording.appium_time_limit`，默认 1800 秒，上限 1800，非法值回落默认）；`AppiumDriver.close()` 在 quit 前先停止并保存录像；停止失败时不再登记一个并不存在的视频文件。
+- **Appium 录屏分辨率回退**：部分 Android 设备原生分辨率录屏编码器直接失败（`screenrecord` `Encoder failed (err=-38)`，停止时无录像数据，beta 真机荣耀 NTH-AN00 / Android 14 复现）。新增 `recording.appium_video_size`：`auto`（默认）时每个 Android 驱动首次录屏前做约 1 秒的原生分辨率探测，无数据则改用短边 720、长边按屏幕比例取偶数（如 1080x2340 → `720x1560`），结论缓存在驱动实例上；`native` 不探测按原生；`"720x1560"` 等显式指定。iOS 不探测，行为不变。
 - **失败步骤写入 steps**：断言失败以外的异常（元素未找到 / 等待超时、重试耗尽、驱动错误等）同样记为 `status=fail` 步骤，带错误信息与出错当时的失败截图（步骤 `screenshot`）；用例级 `screenshot_path` 指向该截图，`failed_step` 可据此正确定位。
 - **`screenshot` 关键字输出**：文件写入本用例结果目录 `screenshots/`（此前写在模块目录），并经现有 `step@screenshot` 属性引用；该步骤不再额外自动截图。
 - result.xml 结构与字段名不变。

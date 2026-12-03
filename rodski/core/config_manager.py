@@ -30,6 +30,8 @@ DEFAULTS = {
         "video_size": "screen",
         # v11.13.1：Appium 录屏 timeLimit（秒）；Appium 上限 1800，超出按 1800
         "appium_time_limit": 1800,
+        # v11.13.1：Appium 录屏分辨率 auto（Android 首次录屏前探测，原生无数据则短边 720）/ native / "720x1560"
+        "appium_video_size": "auto",
     },
     # v11.6.0：None 表示沿用 globalvalue DefaultValue.SessionMode / EvidenceMode（再缺省为
     # isolated / full）；CLI --session-mode / --evidence 写入这里覆盖

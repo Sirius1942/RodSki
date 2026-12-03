@@ -474,6 +474,12 @@ class SKIExecutor:
             value = 1800
         return value if value > 0 else 1800
 
+    def _appium_recording_video_size(self) -> str:
+        """recording.appium_video_size：auto（默认，Android 探测后必要时降分辨率）/ native / WxH。"""
+        value = self._recording_option("appium_video_size", "auto")
+        text = str(value or "auto").strip().lower()
+        return text or "auto"
+
     # ── v11.6.0 SessionMode ──────────────────────────────────────────
 
     def _attach_shared_browser(self, driver) -> None:
@@ -1653,6 +1659,8 @@ class SKIExecutor:
         if getattr(rec_driver, "recording_backend", None) == "appium":
             # Appium 默认 timeLimit=180s 会截断长用例
             rec_driver.recording_time_limit = self._appium_recording_time_limit()
+            # 部分 Android 设备原生分辨率录屏无数据：驱动按此配置探测 / 降分辨率
+            rec_driver.recording_video_size = self._appium_recording_video_size()
         target_path = self._next_recording_segment_path(case_id)
         started = rec_driver.start_case_recording(
             str(self._recording_output_dir),
