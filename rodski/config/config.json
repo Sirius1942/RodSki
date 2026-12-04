@@ -22,7 +22,9 @@
     "capture_input": false,
     "event_timeline": false,
     "monitor_id": null,
-    "video_size": "screen"
+    "video_size": "screen",
+    "appium_time_limit": 1800,
+    "appium_video_size": "auto"
   },
   "session_mode": null,
   "evidence_mode": null

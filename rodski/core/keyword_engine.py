@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime
 from typing import Dict, Any, Optional, List, Tuple, Union, Callable
 from pathlib import Path
 try:
@@ -319,6 +320,14 @@ class KeywordEngine:
         self._current_recording_path: Optional[str] = None
         # v11.7.0: 最近一次 UI 步骤所用驱动类型（无 model 的 clear/upload_file/get 选择器模式据此选驱动）
         self._last_ui_driver_type: Optional[str] = None
+        # v11.13.1: 取证（截图 / 录像）所用驱动类型：最近一次 UI 步骤实际使用的驱动
+        # （web / android / ios / macos ...）。接口 / 数据库步骤不改变它。执行器在用例开始时
+        # 按用例涉及的驱动预置，避免纯手机用例对空白浏览器截图。
+        self._evidence_driver_type: Optional[str] = None
+        # v11.13.1: screenshot 关键字的输出目录（执行器设为当前用例结果目录下的 screenshots/），
+        # 以及最近一次 screenshot 关键字写出的文件（执行器据此登记 step@screenshot）
+        self.evidence_dir: Optional[Path] = None
+        self._last_screenshot_file: Optional[str] = None
 
         # 初始化重试配置
         self._retry_config = {**self.DEFAULT_RETRY_CONFIG, **(retry_config or {})}
@@ -356,9 +365,44 @@ class KeywordEngine:
         drv = self._resolve_driver_for_type(driver_type)
         resolved = self._resolve_mobile_platform() if driver_type == "mobile" else driver_type
         self._last_ui_driver_type = resolved if resolved in self.NON_WEB_DRIVER_TYPES else "web"
+        if resolved in self.NON_WEB_DRIVER_TYPES:
+            self._evidence_driver_type = resolved
+        elif (resolved or "web") == "web":
+            self._evidence_driver_type = "web"
         if set(self._desktop_drivers) != created_before:
             self._push_auto_wait(drv)
         return drv
+
+    @staticmethod
+    def web_driver_idle(drv) -> bool:
+        """Web 驱动尚未启动浏览器（懒加载，还没有页面）：对它截图 / 录像只会拉起一个空白浏览器。"""
+        if drv is None:
+            return True
+        if getattr(drv, "recording_backend", None) != "playwright":
+            return False
+        return getattr(drv, "browser", None) is None and getattr(drv, "page", None) is None
+
+    def active_driver(self):
+        """v11.13.1: 当前活跃驱动——取证（步骤截图、失败截图、screenshot 关键字）的对象。
+
+        - 最近一次 UI 步骤用的是移动端 / 桌面端驱动且仍在缓存中 → 该驱动；
+        - 最近一次 UI 步骤是 Web → Web 驱动；
+        - 尚无 UI 步骤：Web 驱动已有页面则用它，否则用已缓存的移动端 / 桌面端驱动；
+        都没有时返回 Web 驱动（可能为 None）。
+        """
+        dtype = getattr(self, "_evidence_driver_type", None)
+        cache = getattr(self, "_desktop_drivers", None) or {}
+        web = getattr(self, "driver", None)
+        if dtype and dtype != "web" and cache.get(dtype) is not None:
+            return cache[dtype]
+        if dtype == "web" and web is not None:
+            return web
+        if web is not None and not self.web_driver_idle(web):
+            return web
+        for drv in cache.values():
+            if drv is not None:
+                return drv
+        return web
 
     def _resolve_driver_for_type(self, driver_type: str) -> BaseDriver:
         """根据 driver_type 返回对应的驱动实例
@@ -2337,6 +2381,7 @@ class KeywordEngine:
 
         # 原有 HTTP URL 逻辑
         self._ensure_driver()
+        self._evidence_driver_type = "web"
         logger.info(f"导航: {url}")
         result = self.driver.navigate(url)
         if not result:
@@ -2414,17 +2459,59 @@ class KeywordEngine:
         target_driver = driver or self.driver
         return target_driver.launch(app_path=app_path or None, app_name=app_name or None)
 
-    def _kw_screenshot(self, params: Dict) -> bool:
-        """截图"""
+    def _screenshot_target_driver(self):
+        """screenshot 关键字的截图对象：当前活跃驱动（最近一次 UI 步骤实际用的驱动）。
+
+        当前活跃驱动是 Web 驱动（或还没有任何驱动）时沿用旧行为：必要时自动创建浏览器。
+        """
+        drv = self.active_driver()
+        if drv is not None and drv is not self.driver:
+            return drv
         self._ensure_driver()
-        path = params.get("path", "") or params.get("data", "") or "screenshot.png"
+        return self.driver
+
+    def _screenshot_output_path(self, raw_path: str) -> str:
+        """screenshot 关键字的输出文件。
+
+        v11.13.1：执行器设置了 evidence_dir（当前用例结果目录下的 screenshots/）时，相对路径写到
+        该目录下（结果目录随结果一起上传），未写路径时按时间戳命名；绝对路径照写。
+        未设置 evidence_dir（引擎单独使用）时保持旧行为：相对 module_dir。
+        """
+        evidence_dir = getattr(self, "evidence_dir", None)
+        if evidence_dir:
+            base = Path(evidence_dir)
+            if not raw_path:
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                return str(base / f"screenshot_{stamp}.png")
+            path_obj = Path(raw_path)
+            if path_obj.is_absolute():
+                return str(path_obj)
+            target = (base / path_obj).resolve()
+            try:
+                target.relative_to(base.resolve())
+            except ValueError:  # ../ 逃出结果目录：只取文件名
+                target = base / path_obj.name
+            return str(target)
+        path = raw_path or "screenshot.png"
         # 解析相对路径：相对于 module_dir（与 assert 关键字一致）
         if self._module_dir:
             path_obj = Path(path)
             if not path_obj.is_absolute():
                 path = str(self._module_dir / path)
+        return path
+
+    def _kw_screenshot(self, params: Dict) -> bool:
+        """截图（v11.13.1：对当前活跃驱动截图，文件写到用例结果目录）"""
+        self._last_screenshot_file = None
+        target_driver = self._screenshot_target_driver()
+        path = self._screenshot_output_path(params.get("path", "") or params.get("data", "") or "")
+        if getattr(self, "evidence_dir", None):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         logger.info(f"截图: {path}")
-        return self.driver.screenshot(path)
+        ok = target_driver.screenshot(path)
+        if ok:
+            self._last_screenshot_file = path
+        return ok
 
     def _kw_assert(self, params: Dict) -> bool:
         """图片/视频视觉断言

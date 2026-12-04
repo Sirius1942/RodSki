@@ -50,6 +50,8 @@ except ImportError:
     from rodski.data.data_resolver import DataResolver
     from rodski.drivers.base_driver import BaseDriver
 from .keyword_engine import KeywordEngine
+# 取证逻辑里的类型判断用不会被测试 patch 掉的别名
+from .keyword_engine import KeywordEngine as _KeywordEngineCls
 from . import gui_agent_bridge
 from .gui_agent_bridge import GuiAgentError, find_gui_error
 from .dynamic_executor import DynamicExecutor
@@ -308,20 +310,175 @@ class SKIExecutor:
         # 让录像层（基于 self.driver）能看到真实的活跃 driver
         if self.driver is None or getattr(self.driver, "recording_backend", None) is None:
             self.driver = driver
+        # v11.13.1：用例扫描没认出的移动端 / 桌面端驱动（如 navigate 目标在运行期才解析），
+        # 创建后同样计入本用例的录像 / 取证驱动
+        types = getattr(self, "_case_nonweb_types", None)
+        if isinstance(types, list) and driver_type and driver_type not in types:
+            types.append(driver_type)
         if not getattr(self, "recording_enabled", False):
-            return
-        # 已在录像中（分段进行中）则无需重复启动
-        if getattr(self, "_active_recording_backend", None):
             return
         case_id = getattr(self, "_current_case_id", None)
         if not case_id:
             return
         try:
+            backend = getattr(self, "_active_recording_backend", None)
+            if backend:
+                # 用例录像进行中、但当前分段已结束（如 close 后重新创建了驱动）→ 在新驱动上开新分段
+                if (backend in self._DRIVER_RECORDING_BACKENDS
+                        and getattr(self, "_case_recording_active", False)
+                        and not getattr(self, "_current_recording_path", None)):
+                    started = self._start_playwright_recording_segment(case_id)
+                    if started:
+                        logger.info(f"录像新分段已启动（driver={driver_type}）: {started}")
+                return
             started = self._start_case_recording(case_id)
             if started:
                 logger.info(f"录像已懒启动（driver={driver_type}）: {started}")
         except Exception as e:
             logger.warning(f"录像懒启动失败: {e}")
+
+    # ── v11.13.1 取证驱动（截图 / 录像跟随当前活跃驱动）──────────────────
+
+    def _case_nonweb_driver_types(self, case: Dict[str, Any]) -> List[str]:
+        """扫描用例三个阶段（含 if / loop / scenario 等嵌套步骤），返回用到的移动端 / 桌面端驱动类型。
+
+        依据：步骤 model 的 driver_type（mobile 按 Platform 解析为 android / ios），以及无 model 的
+        navigate 目标为 app://android/、app://ios/（支持 GlobalValue.组.变量 引用）。
+        """
+        non_web = getattr(KeywordEngine, "NON_WEB_DRIVER_TYPES", set())
+        engine = getattr(self, "keyword_engine", None)
+        model_parser = getattr(self, "model_parser", None)
+        global_vars = getattr(self, "global_vars", None) or {}
+        found: List[str] = []
+
+        def _add(dtype: str) -> None:
+            if dtype and dtype in non_web and dtype not in found:
+                found.append(dtype)
+
+        def _resolve_value(value: Any) -> str:
+            text = str(value or "").strip()
+            if text.startswith("GlobalValue."):
+                parts = text.split(".", 2)
+                if len(parts) == 3:
+                    group = global_vars.get(parts[1]) if isinstance(global_vars, dict) else None
+                    if isinstance(group, dict) and group.get(parts[2]) is not None:
+                        return str(group.get(parts[2])).strip()
+            return text
+
+        def _visit(node: Any, depth: int = 0) -> None:
+            if depth > 20:
+                return
+            if isinstance(node, list):
+                for item in node:
+                    _visit(item, depth + 1)
+                return
+            if not isinstance(node, dict):
+                return
+            action = str(node.get("action") or "").strip().lower()
+            model = str(node.get("model") or "").strip()
+            if action and model and model_parser is not None:
+                try:
+                    dtype = str(model_parser.get_model_driver_type(model) or "").strip().lower()
+                except Exception:  # noqa: BLE001 - 扫描只做取证推断，不影响执行
+                    dtype = ""
+                if dtype == "mobile" and engine is not None and hasattr(engine, "_resolve_mobile_platform"):
+                    try:
+                        dtype = engine._resolve_mobile_platform()
+                    except Exception:  # noqa: BLE001
+                        dtype = "android"
+                _add(dtype)
+            if action == "navigate" and not model:
+                target = _resolve_value(node.get("data")).lower()
+                if target.startswith("app://android/"):
+                    _add("android")
+                elif target.startswith("app://ios/"):
+                    _add("ios")
+            for value in node.values():
+                if isinstance(value, (list, dict)):
+                    _visit(value, depth + 1)
+
+        for key in ("pre_process", "test_case", "post_process"):
+            _visit(case.get(key) or [])
+        return found
+
+    def _prepare_case_evidence(self, case: Dict[str, Any]) -> None:
+        """用例开始：确定本用例的取证驱动类型，并把截图输出目录告诉关键字引擎。"""
+        try:
+            self._case_nonweb_types = self._case_nonweb_driver_types(case)
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"扫描用例驱动类型失败（按 Web 处理）: {e}")
+            self._case_nonweb_types = []
+        self._step_failure_screenshot = None
+        engine = getattr(self, "keyword_engine", None)
+        if isinstance(engine, _KeywordEngineCls):
+            # 用例开始前还没有 UI 步骤：手机 / 桌面用例预置为该驱动，避免对 Web 驱动（空白浏览器）取证
+            engine._evidence_driver_type = self._case_nonweb_types[0] if self._case_nonweb_types else None
+        self._sync_keyword_evidence_dir()
+
+    def _sync_keyword_evidence_dir(self) -> None:
+        engine = getattr(self, "keyword_engine", None)
+        if not isinstance(engine, _KeywordEngineCls):
+            return
+        base = getattr(self, "_current_case_result_base", None)
+        engine.evidence_dir = Path(base) / "screenshots" if base else None
+
+    def _evidence_driver(self):
+        """当前活跃驱动（当前步骤实际使用的驱动）：步骤截图、失败截图都对它取。"""
+        engine = getattr(self, "keyword_engine", None)
+        # 只认真实 KeywordEngine 的方法（测试里的 Mock 引擎不参与，沿用 self.driver）
+        if engine is not None and callable(getattr(type(engine), "active_driver", None)):
+            try:
+                drv = engine.active_driver()
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"获取活跃驱动失败: {e}")
+                drv = None
+            if drv is not None:
+                return drv
+        return getattr(self, "driver", None)
+
+    @staticmethod
+    def _can_capture(drv) -> bool:
+        """驱动可截图：存在、未关闭；Web 驱动还没启动浏览器时不为取证拉起空白浏览器。"""
+        if drv is None or not hasattr(drv, "screenshot"):
+            return False
+        if getattr(drv, "_is_closed", False) is True:
+            return False
+        return not _KeywordEngineCls.web_driver_idle(drv)
+
+    def _recording_candidate_driver(self):
+        """用例录像的目标驱动，返回 (driver, defer)。
+
+        - 用例用到移动端 / 桌面端驱动：用已缓存的该驱动；尚未创建 → defer（等驱动创建回调再启动），
+          不退回 Web 驱动（纯手机用例不得录空白浏览器）；
+        - 否则沿用旧逻辑：self.driver；self.driver 为 None 且有 driver_factory → defer。
+        """
+        types = getattr(self, "_case_nonweb_types", None) or []
+        engine = getattr(self, "keyword_engine", None)
+        cache = getattr(engine, "_desktop_drivers", None) if engine is not None else None
+        if not isinstance(cache, dict):
+            cache = {}
+        if types:
+            for dtype in types:
+                drv = cache.get(dtype)
+                if drv is not None and getattr(drv, "_is_closed", False) is not True:
+                    return drv, False
+            return None, True
+        if self.driver is None and getattr(self, "driver_factory", None):
+            return None, True
+        return self.driver, False
+
+    def _appium_recording_time_limit(self) -> int:
+        try:
+            value = int(self._recording_option("appium_time_limit", 1800))
+        except (TypeError, ValueError):
+            value = 1800
+        return value if value > 0 else 1800
+
+    def _appium_recording_video_size(self) -> str:
+        """recording.appium_video_size：auto（默认，Android 探测后必要时降分辨率）/ native / WxH。"""
+        value = self._recording_option("appium_video_size", "auto")
+        text = str(value or "auto").strip().lower()
+        return text or "auto"
 
     # ── v11.6.0 SessionMode ──────────────────────────────────────────
 
@@ -418,6 +575,10 @@ class SKIExecutor:
                     getattr(self, "_hooks", {}).get("after_keyword", [])
                 )
                 self._set_keyword_recording_path(getattr(self, "_current_recording_path", None))
+                # v11.13.1：新引擎同样需要 screenshot 输出目录与本用例的取证驱动类型
+                self._sync_keyword_evidence_dir()
+                _case_types = getattr(self, "_case_nonweb_types", None) or []
+                self.keyword_engine._evidence_driver_type = _case_types[0] if _case_types else None
 
                 # observability：重建的关键字引擎需重新注入 tracer / metrics，
                 # 否则后续用例的 keyword span / 指标会丢失
@@ -1420,21 +1581,22 @@ class SKIExecutor:
         mode = self._recording_option("mode", "auto")
         if mode == "off":
             return None
-        # 驱动尚未就绪（移动端/桌面端懒加载，self.driver 为 None）：
-        # 推迟到 driver 创建回调里再启动录像，避免误起 screen 录桌面。
-        if self.driver is None and getattr(self, "driver_factory", None):
+        # 驱动尚未就绪（移动端/桌面端懒加载）：推迟到 driver 创建回调里再启动录像，
+        # 避免误起 screen 录桌面，也避免纯手机用例录到空白浏览器（v11.13.1）。
+        target, defer = self._recording_candidate_driver()
+        if defer:
             return None
         if mode == "screen":
             return mode
         if mode in ("playwright", "appium"):
             # 显式指定驱动级后端，但 driver 还没就绪 → 推迟
-            if not hasattr(self.driver, "start_case_recording"):
+            if not hasattr(target, "start_case_recording"):
                 return None
             return mode
         # auto：优先用驱动自报的 recording_backend（playwright / appium），
         # 二者共用同一套用例级录像分段机器，仅 backend 标识不同。
-        if hasattr(self.driver, "start_case_recording"):
-            declared = getattr(self.driver, "recording_backend", None)
+        if hasattr(target, "start_case_recording"):
+            declared = getattr(target, "recording_backend", None)
             if declared in self._DRIVER_RECORDING_BACKENDS:
                 return declared
             return "playwright"
@@ -1486,20 +1648,28 @@ class SKIExecutor:
             return ""
         if self._current_recording_path:
             return self._relative_run_path(self._current_recording_path)
-        if self._recording_output_dir is None or not hasattr(self.driver, "start_case_recording"):
+        # v11.13.1：录像目标是本用例的活跃驱动（手机用例为 Appium 驱动），不是 self.driver
+        rec_driver, _defer = self._recording_candidate_driver()
+        if self._recording_output_dir is None or not hasattr(rec_driver, "start_case_recording"):
             return ""
 
         # 锁定录像驱动引用：移动端 self.driver 会随每步在 web 占位/真实 driver 间切换，
         # 录像的 start/stop 必须用同一个真实 driver，否则 stop 时引用已丢。
-        self._recording_driver = self.driver
+        self._recording_driver = rec_driver
+        if getattr(rec_driver, "recording_backend", None) == "appium":
+            # Appium 默认 timeLimit=180s 会截断长用例
+            rec_driver.recording_time_limit = self._appium_recording_time_limit()
+            # 部分 Android 设备原生分辨率录屏无数据：驱动按此配置探测 / 降分辨率
+            rec_driver.recording_video_size = self._appium_recording_video_size()
         target_path = self._next_recording_segment_path(case_id)
-        started = self.driver.start_case_recording(
+        started = rec_driver.start_case_recording(
             str(self._recording_output_dir),
             case_id,
             str(target_path),
             video_size=self._recording_video_size,
         )
         if not started:
+            self._recording_driver = None
             return ""
 
         self._current_recording_path = str(started if isinstance(started, (str, Path)) else target_path)
@@ -1516,8 +1686,16 @@ class SKIExecutor:
         rec_driver = getattr(self, "_recording_driver", None) or self.driver
         if hasattr(rec_driver, "stop_case_recording"):
             path = rec_driver.stop_case_recording(case_id, self._current_recording_path)
-        final_path = str(path or self._current_recording_path)
-        relative_path = self._append_recording_segment(final_path, self._active_recording_backend)
+        # v11.13.1：驱动 stop 失败（返回空）时，只在目标文件确实已写盘时才登记，
+        # 不把不存在的文件写进 recordings
+        if path:
+            final_path = str(path)
+        elif self._current_recording_path and Path(self._current_recording_path).is_file():
+            final_path = str(self._current_recording_path)
+        else:
+            logger.warning(f"录像分段未保存，不登记: {self._current_recording_path}")
+            final_path = ""
+        relative_path = self._append_recording_segment(final_path, self._active_recording_backend) if final_path else ""
         self._current_recording_path = None
         self._recording_driver = None
         self._set_keyword_recording_path(None)
@@ -1582,7 +1760,7 @@ class SKIExecutor:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
             if backend in self._DRIVER_RECORDING_BACKENDS:
-                if not hasattr(self.driver, "start_case_recording"):
+                if not hasattr(self._recording_candidate_driver()[0], "start_case_recording"):
                     logger.warning(f"当前驱动不支持原生录制（backend={backend}）")
                     return ""
                 self._active_recording_backend = backend
@@ -1722,6 +1900,9 @@ class SKIExecutor:
             self._reset_driver_case_state()
             # v11.5.0: 创建结果目录镜像结构（case/{case_file 去 .xml}/screenshots|recordings）
             self._ensure_case_result_dirs(case)
+            # v11.13.1：确定本用例的取证驱动（手机用例为 Appium 驱动），设置 screenshot 输出目录
+            self._current_case_component_type = case.get('component_type', '界面')
+            self._prepare_case_evidence(case)
 
             recording_path = self._start_case_recording(case['case_id'])
             self._current_plan_selected_scenario_ids = case.get('_selected_scenario_ids')
@@ -1747,6 +1928,11 @@ class SKIExecutor:
                     return
                 screenshot_attempted = True
                 component_type = case.get('component_type', '界面')
+                # v11.13.1：失败步骤已在出错当时截过图（登记在该步骤上）→ 用例级直接引用它
+                step_shot = getattr(self, '_step_failure_screenshot', None)
+                if step_shot:
+                    screenshot_path = step_shot
+                    return
                 if self.auto_screenshot and not self._driver_closed and component_type == '界面':
                     screenshot_path = self._take_failure_screenshot(case['case_id'])
 
@@ -2475,7 +2661,12 @@ class SKIExecutor:
             filename = f"{case_id}_{timestamp}_failure.png"
             screenshot_path = screenshot_dir / filename
 
-            success = self.driver.screenshot(str(screenshot_path))
+            # v11.13.1：对当前活跃驱动截图（手机用例为 Appium 驱动），不再固定用 self.driver
+            shot_driver = self._evidence_driver()
+            if not self._can_capture(shot_driver):
+                logger.warning(f"失败截图跳过：当前没有可截图的活跃驱动（{type(shot_driver).__name__}）")
+                return None
+            success = shot_driver.screenshot(str(screenshot_path))
             if success:
                 logger.info(f"失败截图已保存: {screenshot_path}")
                 return self._relative_run_path(str(screenshot_path))
@@ -2627,58 +2818,23 @@ class SKIExecutor:
                         keyword=action, param_name="timeout",
                         reason="timeout 属性只能用于 run 步骤")
                 params['timeout'] = step['timeout']
+            # v11.13.1：显式 screenshot 关键字产出的文件登记到本步骤（step@screenshot）
+            if hasattr(self.keyword_engine, '_last_screenshot_file'):
+                self.keyword_engine._last_screenshot_file = None
             try:
                 self.keyword_engine.execute(action, params)
-            except AssertionFailedError as exc:
-                history_after = self.keyword_engine._context.history
-                last_return = history_after[-1] if len(history_after) > history_before else None
-                named_after = dict(self.keyword_engine._context.named)
-                named_writes = {k: v for k, v in named_after.items() if named_before.get(k) != v}
-                step_index = len(self._current_case_steps_log) + 1
-                # 失败时也收集监控异常（可能是失败原因）
-                _collect_monitor_fail = getattr(self.driver, 'collect_monitor_errors', None)
-                _browser_errors_fail = []
-                if _collect_monitor_fail is not None:
-                    try:
-                        _browser_errors_fail = _collect_monitor_fail() or []
-                    except Exception:
-                        pass
-                if _browser_errors_fail:
-                    logger.warning("[BrowserMonitor] step %s(fail) 捕获 %d 条异常: %s",
-                                   _monitor_step_id, len(_browser_errors_fail),
-                                   "; ".join(e.get('text') or e.get('message', '') for e in _browser_errors_fail[:3]))
-                self._current_case_steps_log.append({
-                    'index': step_index,
-                    'action': action,
-                    'model': model,
-                    'phase': step_type,
-                    'status': 'fail',
-                    'return_source': 'keyword_result',
-                    'return_value': last_return,
-                    'named_writes': named_writes,
-                    'error': str(exc),
-                    'browser_monitor': _browser_errors_fail,
-                })
-
-                if getattr(self, 'report_collector', None):
-                    self.report_collector.record_step({
-                        'index': step_index,
-                        'action': action,
-                        'model': model,
-                        'data': resolved_data,
-                        'status': 'fail',
-                        'return_value': last_return,
-                        'error': str(exc),
-                        'browser_monitor': _browser_errors_fail,
-                    })
-                self._capture_concise_failure_screenshot(step_type)
-                raise
             except Exception as exc:
                 # v11.13.0：关键字步骤里的 gui-agent 错误（vision 定位未授权外发等）记为 ERROR 步骤
-                gui_err = find_gui_error(exc)
+                gui_err = None if isinstance(exc, AssertionFailedError) else find_gui_error(exc)
                 if gui_err is not None:
                     self._record_gui_error_step(action, model, step_type, resolved_data, gui_err)
-                self._capture_concise_failure_screenshot(step_type)
+                    self._capture_concise_failure_screenshot(step_type)
+                    raise
+                # v11.13.1：断言失败以外的异常（元素等待超时、重试耗尽、驱动错误等）同样记为 fail 步骤，
+                # 并在出错当时对活跃驱动截图，挂在该步骤上，供 result.xml 的 failed_step / screenshot 使用
+                self._record_failed_keyword_step(
+                    action, model, step_type, resolved_data, exc,
+                    history_before, named_before, _monitor_step_id)
                 raise
 
         history_after = self.keyword_engine._context.history
@@ -2759,7 +2915,17 @@ class SKIExecutor:
             self.driver = self.keyword_engine.driver
             self._driver_closed = False
 
-        if self.auto_screenshot_on_step and not self._driver_closed and action_key not in ('close', 'wait', 'db'):
+        # 本步骤成功：之前步骤的失败截图不再代表用例的失败点
+        self._step_failure_screenshot = None
+        explicit_shot = None
+        if action_key == 'screenshot':
+            explicit_shot = getattr(self.keyword_engine, '_last_screenshot_file', None)
+            if not isinstance(explicit_shot, str) or not explicit_shot or not Path(explicit_shot).is_file():
+                explicit_shot = None
+        if explicit_shot:
+            # v11.13.1：显式 screenshot 关键字的文件就是本步骤的截图证据，不再额外自动截一张
+            self._current_case_steps_log[-1]['screenshot'] = self._relative_run_path(explicit_shot)
+        elif self.auto_screenshot_on_step and not self._driver_closed and action_key not in ('close', 'wait', 'db'):
             self._auto_screenshot(step_type)
 
         # 步骤等待：优先使用 case 级别的 step_wait，否则使用全局 default_wait_time
@@ -2780,33 +2946,94 @@ class SKIExecutor:
         if getattr(self, '_active_recording_backend', None) == "screen" and getattr(self, '_screen_recorder', None) is not None:
             self._screen_recorder.set_step(None)
 
-    def _capture_concise_failure_screenshot(self, step_type: str) -> None:
+    def _capture_concise_failure_screenshot(self, step_type: str) -> Optional[str]:
         """EvidenceMode=concise：场景步骤失败时，在场景子目录补一张失败截图。
 
         full 模式下场景子目录已有逐步截图；concise 模式不产生逐步截图，失败时按
         「失败截图」的方式补齐场景目录中的证据（文件名带 ``_failure``）。非场景步骤的
-        失败截图由用例级 _take_failure_screenshot 负责，这里不重复。
+        失败截图由 _take_failure_screenshot 负责，这里不重复。返回截图相对路径（未截返回 None）。
         """
         try:
             if getattr(self, "evidence_mode", None) != EVIDENCE_CONCISE:
-                return
+                return None
             if not getattr(self, "_current_scenario_id", None) or self._driver_closed:
-                return
-            shot_driver = getattr(self, "_recording_driver", None) or self.driver
-            if shot_driver is None or getattr(shot_driver, "_is_closed", False):
-                return
+                return None
+            # v11.13.1：对当前活跃驱动截图（手机用例为 Appium 驱动）
+            shot_driver = self._evidence_driver()
+            if not self._can_capture(shot_driver):
+                return None
             # 只对已有页面的 UI 会话截图，避免为接口/DB 步骤拉起浏览器
-            if hasattr(shot_driver, "page") and getattr(shot_driver, "page", None) is None:
-                return
-            self._auto_screenshot(step_type, failure=True)
+            if getattr(shot_driver, "recording_backend", None) == "playwright" \
+                    and hasattr(shot_driver, "page") and getattr(shot_driver, "page", None) is None:
+                return None
+            return self._auto_screenshot(step_type, failure=True)
         except Exception as e:  # noqa: BLE001
             logger.debug(f"简洁模式失败截图失败: {e}")
+            return None
 
-    def _auto_screenshot(self, step_type: str, failure: bool = False) -> None:
-        """步骤执行后自动截图（failure=True 时文件名带 _failure，供 concise 模式使用）"""
+    def _record_failed_keyword_step(self, action: str, model: str, step_type: str, data: Any,
+                                    exc: Exception, history_before: int,
+                                    named_before: Dict[str, Any], monitor_step_id: str) -> None:
+        """v11.13.1：关键字步骤失败（任何异常）→ 记 fail 步骤（错误信息 + 出错当时的失败截图）。"""
+        history_after = self.keyword_engine._context.history
+        last_return = history_after[-1] if len(history_after) > history_before else None
+        named_after = dict(self.keyword_engine._context.named)
+        named_writes = {k: v for k, v in named_after.items() if named_before.get(k) != v}
+        step_index = len(self._current_case_steps_log) + 1
+        # 失败时也收集监控异常（可能是失败原因）
+        browser_errors: List[Any] = []
+        collect = getattr(self.driver, 'collect_monitor_errors', None)
+        if collect is not None:
+            try:
+                browser_errors = collect() or []
+            except Exception:
+                pass
+        if browser_errors:
+            logger.warning("[BrowserMonitor] step %s(fail) 捕获 %d 条异常: %s",
+                           monitor_step_id, len(browser_errors),
+                           "; ".join(e.get('text') or e.get('message', '') for e in browser_errors[:3]))
+        entry: Dict[str, Any] = {
+            'index': step_index,
+            'action': action,
+            'model': model,
+            'phase': step_type,
+            'status': 'fail',
+            'return_source': 'keyword_result',
+            'return_value': last_return,
+            'named_writes': named_writes,
+            'error': str(exc),
+            'browser_monitor': browser_errors,
+        }
+        self._current_case_steps_log.append(entry)
+        if getattr(self, 'report_collector', None):
+            self.report_collector.record_step({
+                'index': step_index,
+                'action': action,
+                'model': model,
+                'data': data,
+                'status': 'fail',
+                'return_value': last_return,
+                'error': str(exc),
+                'browser_monitor': browser_errors,
+            })
+
+        # 出错当时对活跃驱动截失败截图，挂到该步骤；用例级 screenshot_path 复用它
+        shot = self._capture_concise_failure_screenshot(step_type)
+        if not shot and getattr(self, 'auto_screenshot', False) and not getattr(self, '_driver_closed', False) \
+                and getattr(self, '_current_case_component_type', '界面') == '界面':
+            shot = self._take_failure_screenshot(getattr(self, '_current_case_id', 'unknown'))
+        if shot:
+            entry['screenshot'] = shot
+            self._step_failure_screenshot = shot
+
+    def _auto_screenshot(self, step_type: str, failure: bool = False) -> Optional[str]:
+        """步骤执行后自动截图（failure=True 时文件名带 _failure，供 concise 模式使用）。
+
+        返回截图相对路径；failure=False 时同时登记到最近一条 step log。
+        """
         try:
             if not self.result_writer.current_run_dir:
-                return
+                return None
 
             self._step_index = getattr(self, '_step_index', 0) + 1
             case_id = getattr(self, '_current_case_id', 'unknown')
@@ -2818,7 +3045,13 @@ class SKIExecutor:
             # v11.5.0: 使用镜像目录
             case_result_base = getattr(self, '_current_case_result_base', None) or self.result_writer.current_run_dir
             if not case_result_base:
-                return
+                return None
+
+            # v11.13.1：对当前活跃驱动截图（手机用例为 Appium 驱动；Web 驱动没起浏览器时不拉起空白浏览器）
+            shot_driver = self._evidence_driver()
+            if not self._can_capture(shot_driver):
+                logger.debug(f"步骤截图跳过：没有可截图的活跃驱动（{type(shot_driver).__name__}）")
+                return None
 
             if scenario_id:
                 # 场景步骤：存入 {镜像目录}/screenshots/{caseid}_{scenarioid}_{scenariotitle}/
@@ -2837,17 +3070,18 @@ class SKIExecutor:
                 filename = f"{case_id}_{self._step_index:02d}_{safe_phase}_{timestamp}{'_failure' if failure else ''}.png"
 
             path = screenshot_dir / filename
-            # 移动端 self.driver 可能是 web 占位，优先用录像/关键字引擎的活跃 driver
-            shot_driver = getattr(self, "_recording_driver", None) or self.driver
-            if not hasattr(shot_driver, "screenshot"):
-                shot_driver = getattr(self.keyword_engine, "driver", self.driver)
             ok = shot_driver.screenshot(str(path))
             logger.debug(f"步骤截图: {path}")
-            # 记录相对路径到最近一条 step log，供报告每步内联展示
-            if ok and not failure and getattr(self, "_current_case_steps_log", None):
-                self._current_case_steps_log[-1]["screenshot"] = self._relative_run_path(str(path))
+            if not ok:
+                return None
+            rel = self._relative_run_path(str(path))
+            # 记录相对路径到最近一条 step log，供报告每步内联展示（失败截图由调用方登记到失败步骤）
+            if not failure and getattr(self, "_current_case_steps_log", None):
+                self._current_case_steps_log[-1]["screenshot"] = rel
+            return rel
         except Exception as e:
             logger.debug(f"自动截图失败: {e}")
+            return None
 
     def close(self):
         """关闭资源"""
