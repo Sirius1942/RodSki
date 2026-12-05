@@ -115,6 +115,9 @@ class FakeDriver:
     def start_app(self, bundle, page=None):
         self.calls.append(("start_app", bundle, page))
 
+    def stop_app(self, bundle):
+        self.calls.append(("stop_app", bundle))
+
     def click(self, x, y):
         self.calls.append(("dclick", x, y))
 
@@ -308,6 +311,25 @@ def test_start_app_installed_and_not_installed():
     assert d.d.calls[-2:] == [("start_app", "com.demo.app", "EntryAbility"), ("start_app", "com.demo.app", None)]
     with pytest.raises(DriverError, match="bundleName=com.not.there.*设备号=SN1"):
         d.start_app("com.not.there")
+
+
+def test_close_stops_apps_started_by_navigate():
+    """close =「关闭应用」：navigate 启动过的应用在 close 时停掉，下一条用例不会恢复到上次的页面。"""
+    d = _drv()
+    fake = d.d
+    assert d.start_app("com.demo.app") is True
+    assert d.start_app("com.demo.app", "EntryAbility") is True
+    d.close()
+    assert fake.calls.count(("stop_app", "com.demo.app")) == 1
+    assert d.d is None
+    d.close()  # 再次 close 不报错、不重复停
+
+
+def test_close_without_started_app_does_not_stop_anything():
+    d = _drv()
+    fake = d.d
+    d.close()
+    assert not [c for c in fake.calls if c[0] == "stop_app"]
 
 
 # ── C-7：连接失效自动重连一次 ───────────────────────────────────────

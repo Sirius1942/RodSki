@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 from .base_driver import BaseDriver
 
@@ -113,6 +113,9 @@ class HarmonyDriver(BaseDriver):
         # 避免误起 screen 录本机桌面。
         self.recording_backend = None
         self.recording_unsupported = True
+        # navigate 启动过的 bundleName：close 时逐个停掉（「关闭应用」，AC-N2）。鸿蒙没有 Appium 那样的
+        # 会话，不停掉的话应用留在后台，下一条用例 navigate（aa start）会恢复到上次停留的页面。
+        self._started_bundles: List[str] = []
         logger.info(f"初始化鸿蒙驱动: device={self.serial}")
         self.d = self._connect()
         logger.info("鸿蒙驱动初始化成功")
@@ -175,6 +178,10 @@ class HarmonyDriver(BaseDriver):
         if getattr(self, "d", None) is None:
             return
         logger.info(f"关闭鸿蒙驱动: device={self.serial}")
+        for bundle in list(getattr(self, "_started_bundles", None) or []):
+            if self.stop_app(bundle):
+                logger.info(f"已关闭鸿蒙应用: {bundle} (device={self.serial})")
+        self._started_bundles = []
         self._release_client()
         self._drop_cached_instance()
         self.d = None
@@ -519,6 +526,9 @@ class HarmonyDriver(BaseDriver):
             raise DriverError(f"鸿蒙应用未安装: bundleName={bundle}，设备号={self.serial}")
         try:
             self.d.start_app(bundle, ability)
+            started = self.__dict__.setdefault("_started_bundles", [])
+            if bundle not in started:
+                started.append(bundle)
             logger.info(f"鸿蒙应用已启动: {bundle}" + (f"/{ability}" if ability else "（主 Ability）")
                         + f" (device={self.serial})")
             return True
