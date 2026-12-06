@@ -1,7 +1,7 @@
 # Changelog
 
 
-## [11.14.0] - 2026-12-03
+## [11.14.0] - 2026-12-06
 
 ### Added：鸿蒙 HarmonyOS NEXT 手机（REQ-019 / SREQ-010 / SSPEC-010，17 个关键字、`result.xsd` 不变）
 
@@ -20,7 +20,15 @@
 
 ### 暂不支持（鸿蒙）
 
-`select`（下拉选择）与驱动级用例录屏（`--record-mode auto` 下鸿蒙用例不录像）。本版本未经鸿蒙真机验证（开发机已装 hdc，但未连鸿蒙真机），真机验收见迭代 71 验收清单。
+`select`（下拉选择）与驱动级用例录屏（`--record-mode auto` 下鸿蒙用例不录像）。
+
+### Fixed：鸿蒙用例关闭时停止应用
+
+- 鸿蒙没有 Appium 会话，`close` 此前只断开 hmdriver2 连接，应用留在后台，下一条用例 `navigate` 会恢复到上次停留的页面。HarmonyDriver 现记录 `navigate` 启动过的 bundleName，`close` 时逐个停止。
+
+### 验证
+
+工厂 beta 联调验收：鸿蒙真机（PLA-AL10）执行 Run 1221 通过，回归 Run 1217 / 1220 通过（2026-12-06）。
 
 ### Changed：合入 v11.13.1 手机取证修复，鸿蒙驱动同步适配
 
