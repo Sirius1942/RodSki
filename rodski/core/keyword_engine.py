@@ -356,7 +356,8 @@ class KeywordEngine:
 
     # ── 驱动自动路由 ──────────────────────────────────────────────
 
-    NON_WEB_DRIVER_TYPES = {"macos", "windows", "other", "android", "ios", "gui_agent"}
+    NON_WEB_DRIVER_TYPES = {"macos", "windows", "other", "android", "ios", "harmony", "gui_agent"}
+    MOBILE_PLATFORMS = ("android", "ios", "harmony")
     DESKTOP_DRIVER_TYPES = NON_WEB_DRIVER_TYPES  # 向后兼容别名
 
     def _get_driver_for_type(self, driver_type: str) -> BaseDriver:
@@ -371,7 +372,17 @@ class KeywordEngine:
             self._evidence_driver_type = "web"
         if set(self._desktop_drivers) != created_before:
             self._push_auto_wait(drv)
+        elif resolved == "harmony" and getattr(self, "_harmony_reconnect_pending", False):
+            # SSPEC-010 C-7：gui_step 之后第一次用到鸿蒙驱动（定位器步骤前）先探活，失效则自动重连一次
+            self._harmony_reconnect_pending = False
+            ensure = getattr(drv, "ensure_connected", None)
+            if callable(ensure) and ensure():
+                logger.info("gui_step 之后鸿蒙连接已失效，已自动重连")
         return drv
+
+    def mark_gui_step_finished(self) -> None:
+        """SSPEC-010 C-7：gui_step 结束后由执行器调用；下一个鸿蒙定位器步骤前先探活、必要时重连一次。"""
+        self._harmony_reconnect_pending = True
 
     @staticmethod
     def web_driver_idle(drv) -> bool:
@@ -409,11 +420,12 @@ class KeywordEngine:
 
         遵循设计约束：驱动类型由模型元素的 type 属性决定。
         - web/interface → 使用 self.driver（PlaywrightDriver/InterfaceDriver）
-        - mobile → 按 global Platform 解析为 android/ios（平台无关移动端标记）
+        - mobile → 按 global Platform 解析为 android/ios/harmony（平台无关移动端标记）
         - android/ios → 懒加载创建 AppiumDriver 并缓存
+        - harmony → 懒加载创建 HarmonyDriver（hmdriver2）并缓存（v11.14.0）
         - macos/windows/other → 懒加载创建 DesktopDriver 并缓存
         """
-        # 平台无关 mobile 标记：运行期解析为具体平台 android/ios
+        # 平台无关 mobile 标记：运行期解析为具体平台 android/ios/harmony
         if driver_type == "mobile":
             driver_type = self._resolve_mobile_platform()
 
@@ -423,6 +435,29 @@ class KeywordEngine:
         # 已缓存则返回
         if driver_type in self._desktop_drivers:
             return self._desktop_drivers[driver_type]
+
+        # v11.14.0 harmony → 从 global_vars['Mobile'] 取设备号 / bundleName / abilityName（SSPEC-010 C-2 / C-4）
+        if driver_type == "harmony":
+            mobile_group = (self._global_vars or {}).get("Mobile", {})
+            harmony_caps = {
+                "udid": mobile_group.get("UDID") or None,
+                "app_package": mobile_group.get("AppPackage") or None,
+                "app_activity": mobile_group.get("AppActivity") or None,
+            }
+            if self._driver_factory:
+                mobile_driver = self._driver_factory(driver_type=driver_type, **harmony_caps)
+            else:
+                try:
+                    from ..core.driver_factory import DriverFactory
+                except ImportError:
+                    from core.driver_factory import DriverFactory
+                mobile_driver = DriverFactory.get_driver(driver_type, **harmony_caps)
+            if mobile_driver is None:
+                raise DriverError("鸿蒙驱动创建失败（driver_factory 未返回驱动）")
+            self._desktop_drivers[driver_type] = mobile_driver
+            logger.info(f"创建鸿蒙驱动: device={getattr(mobile_driver, 'serial', '')}")
+            self._notify_mobile_driver_created(driver_type, mobile_driver)
+            return mobile_driver
 
         # android/ios → 从 global_vars['Mobile'] 提取配置，通过 DriverFactory 创建
         if driver_type in ("android", "ios"):
@@ -513,13 +548,13 @@ class KeywordEngine:
     def _current_locator_platform(self, model_name: str) -> Optional[str]:
         """返回用于 location 平台过滤的当前平台。
 
-        模型 driver_type 为 android/ios/mobile 时返回具体平台（mobile 经
+        模型 driver_type 为 android/ios/harmony/mobile 时返回具体平台（mobile 经
         global Platform 解析）；其他（web/interface/...）返回 None 表示不过滤。
         """
         if not self.model_parser:
             return None
         driver_type = (self.model_parser.get_model_driver_type(model_name) or "").strip()
-        if driver_type in ("android", "ios"):
+        if driver_type in self.MOBILE_PLATFORMS:
             return driver_type
         if driver_type == "mobile":
             return self._resolve_mobile_platform()
@@ -554,7 +589,10 @@ class KeywordEngine:
         """将平台无关的 'mobile' driver_type 解析为具体平台。
 
         读取顺序：global_vars['Mobile']['Platform'] → global_vars['DefaultValue']['Platform']
-        → 默认 'android'。返回值始终为 'android' 或 'ios'。
+        → 默认 'android'（未填时）。返回值为 'android' / 'ios' / 'harmony'。
+
+        v11.14.0（SSPEC-010 C-1）：填了不认识的平台名直接报「不支持的平台」，
+        不再静默退回 android（否则鸿蒙用例会被拿去连 Android 设备，报错指向别处）。
         """
         gv = self._global_vars or {}
         platform = (
@@ -562,16 +600,19 @@ class KeywordEngine:
             or gv.get("DefaultValue", {}).get("Platform")
             or "android"
         )
-        platform = str(platform).strip().lower()
-        return platform if platform in ("android", "ios") else "android"
+        platform = str(platform).strip().lower() or "android"
+        if platform not in self.MOBILE_PLATFORMS:
+            raise DriverError(
+                f"不支持的平台: {platform}（Mobile.Platform 可选 {' / '.join(self.MOBILE_PLATFORMS)}）")
+        return platform
 
     def _get_mobile_driver(self, platform: str = None) -> BaseDriver:
         """获取移动端驱动（navigate App URI 专用）
 
-        platform 为 'android' 或 'ios'，不传时从 global_vars['Mobile']['Platform'] 读取。
+        platform 为 'android' / 'ios' / 'harmony'，不传时按 Mobile.Platform 解析（不认识的平台报错）。
         """
         if platform is None:
-            platform = (self._global_vars or {}).get("Mobile", {}).get("Platform", "android")
+            platform = self._resolve_mobile_platform()
         return self._get_driver_for_type(platform)
 
     @monitor_performance
@@ -1586,8 +1627,8 @@ class KeywordEngine:
     def _kw_close(self, params: Dict) -> bool:
         """关闭浏览器或移动端驱动"""
         logger.info("关闭驱动")
-        # 关闭移动端驱动（android/ios）
-        for mobile_type in ("android", "ios"):
+        # 关闭移动端驱动（android/ios/harmony）
+        for mobile_type in self.MOBILE_PLATFORMS:
             if mobile_type in self._desktop_drivers:
                 try:
                     self._desktop_drivers[mobile_type].close()
@@ -2365,6 +2406,22 @@ class KeywordEngine:
             # 启动失败必须抛出去：start_app 返回 False 时若照常返回，步骤会记成
             # status=OK，而 App 其实停在别的页面 —— 后续元素定位失败的报错会指向
             # 「找不到元素」，真正的起因（没跳转成功）在几百行前，极难定位。
+            if not result:
+                raise DriverError(f"启动 App 失败: {url}")
+            self.store_return(True)
+            return result
+
+        # v11.14.0 鸿蒙：app://harmony/<bundleName>[/<abilityName>]，ability 省略时用应用主 Ability（SSPEC-010 C-1 / C-4）
+        if url.startswith("app://harmony/"):
+            parts = url[len("app://harmony/"):].split("/", 1)
+            bundle = parts[0].strip()
+            ability = parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
+            if not bundle:
+                raise InvalidParameterError(
+                    keyword="navigate", param_name="url",
+                    reason=f"鸿蒙应用地址缺少 bundleName: {url}（格式 app://harmony/<bundleName>[/<abilityName>]）")
+            mobile_driver = self._get_mobile_driver("harmony")
+            result = mobile_driver.start_app(bundle, ability)
             if not result:
                 raise DriverError(f"启动 App 失败: {url}")
             self.store_return(True)
@@ -3168,7 +3225,7 @@ class KeywordEngine:
                         logger.debug(
                             f"{element_name}: vision 未命中 (desc={locator_value})"
                         )
-                elif driver_type in ("android", "ios", "mobile"):
+                elif driver_type in ("android", "ios", "harmony", "mobile"):
                     # 移动端：通过 locator 直接读取元素文本
                     actual = target_driver.get_element_text_by_locator(
                         locator_type, locator_value

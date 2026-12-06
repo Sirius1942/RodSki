@@ -42,6 +42,13 @@ MAX_ATTEMPTS_PER_PLAN = 2
 
 ADB_HINT = "  排查: adb devices            （确认设备已连接且 state=device）"
 SIMCTL_HINT = "  排查: xcrun simctl list devices available"
+# v11.14.0 鸿蒙：hdc 相关提示与解析统一在 core.harmony_device（HarmonyDriver / gui_agent_bridge 共用）
+try:
+    from .harmony_device import HDC_HINT, HarmonyDeviceError
+    from . import harmony_device as _harmony_device
+except ImportError:                                       # pragma: no cover - 以 rodski/ 为根运行
+    from core.harmony_device import HDC_HINT, HarmonyDeviceError
+    from core import harmony_device as _harmony_device
 
 # 子进程引导片段：按「安装态优先、源码树兜底」解析 CLI 入口，避免依赖
 # `python -m rodski_cli` 这种只在 dev-install 下成立的调用方式。
@@ -64,7 +71,7 @@ class DeviceUnavailableError(Exception):
 
 
 class CrossPlatformPlanError(Exception):
-    """计划内同时需要 android 与 ios 设备，无法由单一设备执行。"""
+    """计划内同时需要多个移动平台（android / ios / harmony）的设备，无法由单一设备执行。"""
 
 
 class MixedPlanKindError(Exception):
@@ -85,7 +92,7 @@ class Device:
     """
 
     udid: str
-    platform: str          # "android" | "ios"
+    platform: str          # "android" | "ios" | "harmony"
     name: str = ""
     state: str = ""
     kind: str = "simulator"    # "simulator" | "real" | "unknown"
@@ -337,6 +344,29 @@ def _parse_simctl_devices(stdout_json: str) -> List[Device]:
     return devices
 
 
+def _parse_hdc_targets(stdout: str) -> List[Device]:
+    """解析 ``hdc list targets`` 输出（v11.14.0，SSPEC-010 C-2：设备号 = hdc 连接键）。
+
+    本机模拟器经 ``127.0.0.1:<port>`` / ``localhost:<port>`` 连接，标为 simulator；其余标为 real
+    （网络连接的真机也是 ``ip:port``，按 real 处理）。
+    """
+    devices: List[Device] = []
+    for serial in _harmony_device.parse_hdc_targets(stdout):
+        local = serial.startswith("127.0.0.1:") or serial.startswith("localhost:")
+        devices.append(Device(udid=serial, platform="harmony", name="", state="device",
+                              kind="simulator" if local else "real"))
+    return devices
+
+
+def _default_hdc_runner() -> str:
+    """执行 ``hdc list targets``，返回 stdout（hdc 缺失或执行失败时返回空串并告警）。"""
+    try:
+        return _harmony_device.default_hdc_runner()
+    except HarmonyDeviceError as e:
+        logger.warning(f"跳过鸿蒙设备枚举: {e}")
+        return ""
+
+
 def _default_adb_runner() -> str:
     """执行 ``adb devices -l``，返回 stdout（adb 缺失时返回空串）。"""
     adb = shutil.which("adb")
@@ -441,7 +471,8 @@ def _default_devicectl_runner() -> str:
 def discover_devices(platform: str, *,
                      adb_runner: Optional[Callable[[], str]] = None,
                      simctl_runner: Optional[Callable[[], str]] = None,
-                     devicectl_runner: Optional[Callable[[], str]] = None) -> List[Device]:
+                     devicectl_runner: Optional[Callable[[], str]] = None,
+                     hdc_runner: Optional[Callable[[], str]] = None) -> List[Device]:
     """按平台枚举可用设备。runner 可注入，便于单测不依赖真机。
 
     iOS 会同时枚举**模拟器**（simctl）与**真机**（devicectl）：一台电脑上
@@ -455,12 +486,14 @@ def discover_devices(platform: str, *,
         real_devices = _parse_devicectl_devices(
             (devicectl_runner or _default_devicectl_runner)())
         return simulators + real_devices
-    raise ValueError(f"不支持的平台: {platform!r}（可选 android / ios）")
+    if platform == "harmony":
+        return _parse_hdc_targets((hdc_runner or _default_hdc_runner)())
+    raise ValueError(f"不支持的平台: {platform!r}（可选 android / ios / harmony）")
 
 
 def resolve_platform(module_dir: Path, cli_platform: Optional[str], *,
                      probe: bool = True,
-                     adb_runner=None, simctl_runner=None) -> Optional[str]:
+                     adb_runner=None, simctl_runner=None, hdc_runner=None) -> Optional[str]:
     """推导队列平台：CLI 显式指定 > globalvalue.xml 的 Mobile.Platform > 设备探测。
 
     ``probe=False`` 时不再兜底探测，两者都拿不到就返回 None —— 调用方据此
@@ -479,8 +512,11 @@ def resolve_platform(module_dir: Path, cli_platform: Optional[str], *,
                 for var in group.findall("var"):
                     if var.get("name") == "Platform":
                         value = (var.get("value") or "").strip().lower()
-                        if value in ("android", "ios"):
+                        if value in ("android", "ios", "harmony"):
                             return value
+                        if value:
+                            raise ValueError(
+                                f"不支持的平台: {value}（Mobile.Platform 可选 android / ios / harmony）")
         except ET.ParseError:
             pass
 
@@ -489,10 +525,16 @@ def resolve_platform(module_dir: Path, cli_platform: Optional[str], *,
 
     if _parse_adb_devices((adb_runner or _default_adb_runner)()):
         return "android"
+    # v11.14.0：没有 Android 设备时再看 hdc（未装 hdc 时静默跳过，仍回落 ios，与旧行为一致）
+    if hdc_runner is not None or _harmony_device.find_hdc():
+        if _parse_hdc_targets((hdc_runner or _default_hdc_runner)()):
+            return "harmony"
     return "ios"
 
 
 def platform_hint(platform: str) -> str:
+    if platform == "harmony":
+        return HDC_HINT
     return ADB_HINT if platform == "android" else SIMCTL_HINT
 
 
@@ -865,7 +907,7 @@ def check_plan_for_queue(plan_path: Path, platform: str, *,
         return False, "；".join(errors), False
     if all(u.device_free for u in units):
         return True, "无移动端能力，将由本地 worker 执行", True
-    cross = [u for u in units if len(set(u.requires) & {"android", "ios"}) > 1]
+    cross = [u for u in units if len(set(u.requires) & {"android", "ios", "harmony"}) > 1]
     if cross:
         return False, "跨平台测试套已按 --allow-cross-platform-plan 放行", True
     return False, "", True

@@ -56,7 +56,7 @@ def _model_driver_types(model_path: Optional[Path]) -> Dict[str, str]:
 
 def _is_mobile_app_target(value: str) -> bool:
     lower = (value or "").strip().lower()
-    return lower.startswith("app://android/") or lower.startswith("app://ios/")
+    return lower.startswith(("app://android/", "app://ios/", "app://harmony/"))
 
 
 def _resolve_globalvalue_for_browser_scan(module_dir: Path, value: str) -> str:
@@ -110,7 +110,7 @@ def _needs_browser(case_path: Path, model_path: Optional[Path] = None) -> bool:
                     continue
                 model_name = (step.get("model") or "").strip()
                 driver_type = model_driver_types.get(model_name, "web") if model_name else "web"
-                if driver_type in {"android", "ios", "mobile", "interface", "database", "gui_agent"}:
+                if driver_type in {"android", "ios", "harmony", "mobile", "interface", "database", "gui_agent"}:
                     continue
                 if action == "launch" and driver_type in {"windows", "macos", "other"}:
                     continue
@@ -187,10 +187,11 @@ def setup_parser(subparsers):
                         help="压测模式：跳过预编译，直接使用已有 perf/*.py")
     parser.add_argument("--load-ui", action="store_true", dest="load_ui",
                         help="压测模式：启动 Locust Web UI")
-    parser.add_argument("--platform", choices=["android", "ios"], default=None,
-                        help="移动端平台（android/ios），覆盖 globalvalue.xml Mobile.Platform")
+    parser.add_argument("--platform", choices=["android", "ios", "harmony"], default=None,
+                        help="移动端平台（android/ios/harmony），覆盖 globalvalue.xml Mobile.Platform")
     parser.add_argument("--udid", type=str, default=None,
-                        help="目标设备 UDID，覆盖 globalvalue 中的 Mobile.UDID；"
+                        help="目标设备 UDID（harmony 为 hdc 设备号，即 hdc list targets 的连接键），"
+                             "覆盖 globalvalue 中的 Mobile.UDID；"
                              "给定时始终单设备执行（不转队列）")
     parser.add_argument("--no-queue", action="store_true", dest="no_queue",
                         help="即使模块配置要求多设备，也强制单设备执行（不自动转 queue）")
@@ -477,7 +478,7 @@ def _apply_mobile_cli_overrides(executor, module_dir: Path, args) -> None:
 
 
 def _selected_suites_need_device(args) -> bool:
-    """本次要执行的测试套是否需要 android / ios 设备（v11.11.0）。没有编译清单时按需要处理（兼容 v11.10）。"""
+    """本次要执行的测试套是否需要 android / ios / harmony 设备（v11.11.0）。没有编译清单时按需要处理（兼容 v11.10）。"""
     compiled = getattr(args, "_compiled_plan", None)
     if compiled is None:
         return True
@@ -485,7 +486,7 @@ def _selected_suites_need_device(args) -> bool:
     for suite in compiled.manifest["suites"]:
         if not suite["execute"] or (wanted and suite["id"] not in wanted):
             continue
-        if {"android", "ios"} & set(suite.get("requires") or []):
+        if {"android", "ios", "harmony"} & set(suite.get("requires") or []):
             return True
     return False
 
@@ -1548,7 +1549,7 @@ def _write_junit_report(run_dir, output_format: str = "text") -> Optional[Path]:
 
 
 # 不能并行的场景：移动端 / 桌面端驱动共享一台设备或一块屏幕（多设备走 rodski queue）
-_PARALLEL_UNSUPPORTED_DRIVERS = {"android", "ios", "mobile", "windows", "macos", "other", "gui_agent"}
+_PARALLEL_UNSUPPORTED_DRIVERS = {"android", "ios", "harmony", "mobile", "windows", "macos", "other", "gui_agent"}
 
 
 def _plan_parallel(case_path: Path, module_dir: Path, args, plan_path: Optional[Path] = None):
@@ -1585,7 +1586,7 @@ def _plan_parallel(case_path: Path, module_dir: Path, args, plan_path: Optional[
             text = Path(t["path"]).read_text(encoding="utf-8", errors="ignore").lower()
         except OSError:
             continue
-        if "app://android/" in text or "app://ios/" in text:
+        if "app://android/" in text or "app://ios/" in text or "app://harmony/" in text:
             return [], f"{t['case_file']} 是移动端 App 用例，--workers 只作用于 Web / 接口 / DB 用例"
         if "<gui_step" in text or "<description" in text:
             # v11.13.0：gui-agent 操作整块屏幕，同机不能并发

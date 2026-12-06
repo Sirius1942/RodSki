@@ -276,7 +276,8 @@ class TestResolvePlatform:
         assert resolve_platform(tmp_path, None, probe=False) is None
 
     def test_probe_falls_back_to_ios(self, tmp_path):
-        assert resolve_platform(tmp_path, None, adb_runner=lambda: "") == "ios"
+        # hdc 也给空输出：本机连着鸿蒙真机时，不注入就会探测到真机而返回 harmony
+        assert resolve_platform(tmp_path, None, adb_runner=lambda: "", hdc_runner=lambda: "") == "ios"
 
     def test_probe_prefers_android_when_adb_has_devices(self, tmp_path):
         assert resolve_platform(tmp_path, None, adb_runner=lambda: ADB_OUTPUT) == "android"

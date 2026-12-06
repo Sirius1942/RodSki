@@ -1,7 +1,7 @@
 # Skill 参考文档
 
-**版本**: v11.13.0
-**日期**: 2026-11-20
+**版本**: v11.14.0
+**日期**: 2026-12-03
 **目标读者**: AI Agent
 
 > 本文是常用关键字的速查。关键字共 17 个（另有兼容项 `check`，等同 `verify`），完整清单与语义以 TEST_CASE_WRITING_GUIDE §3.6、§8 和 CORE_DESIGN_CONSTRAINTS §5 为准。
@@ -23,11 +23,12 @@
 
 **参数**:
 - `model`: 留空
-- `data`: URL 地址
+- `data`: URL 地址；移动端写 App URI：`app://android/{包名}[/{Activity}]`、`app://ios/{BundleId}`、`app://harmony/{bundleName}[/{abilityName}]`（鸿蒙，v11.14.0，需 `rodski[harmony]` 与 hdc，见 TEST_CASE_WRITING_GUIDE §14.7）
 
 **示例**:
 ```xml
 <test_step action="navigate" model="" data="https://github.com/login"/>
+<test_step action="navigate" model="" data="app://harmony/com.example.app/EntryAbility"/>
 ```
 
 ---

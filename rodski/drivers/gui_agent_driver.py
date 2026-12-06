@@ -4,6 +4,7 @@
 ``vision`` 定位走 SDK ``locate``（需 ``GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1``），``vision_bbox`` 直接用坐标。
 
 - 平台、设备取 globalvalue ``gui_agent`` 组的 ``platform`` / ``serial``；缺省按本机。
+  android / harmony 未填 serial 时继承 ``Mobile.UDID``（v11.14.0，SSPEC-010 C-2）。
 - 坐标一律是截图物理像素（与 SDK 一致）。
 - SDK 只在首次使用时 import；未安装 → ERROR（ai_cause=config），提示 ``pip install "rodski[gui-agent]"``。
 """
@@ -34,7 +35,8 @@ class GuiAgentDriver(BaseDriver):
         super().__init__()
         group = _gb.gui_group(global_vars)
         self.platform = _gb.normalize_platform(platform or group.get("platform"))
-        self.serial = (serial if serial is not None else group.get("serial")) or None
+        # v11.14.0（SSPEC-010 C-2）：android / harmony 未填 gui_agent.serial 时继承 Mobile.UDID
+        self.serial = (serial if serial is not None else _gb.resolve_serial(global_vars, self.platform)) or None
         self._io = io
         self._sdk = None
         self._closed = False

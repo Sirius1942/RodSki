@@ -74,7 +74,8 @@ def test_entry_point_declared_in_both_pyprojects():
                          (root / "rodski" / "pyproject.toml", "vision.backends.gui_agent_backend")):
         text = path.read_text(encoding="utf-8")
         assert f'gui_agent = "{target}:GuiAgentPerceptionBackend"' in text
-        assert 'gui-agent = ["rodski-gui-agent>=0.3,<0.4"]' in text
+        assert 'gui-agent = ["rodski-gui-agent>=0.3,<0.5"]' in text
+        assert 'harmony = ["hmdriver2==1.4.4"]' in text
 
 
 def test_keyword_engine_uses_explicit_backend(sdk, tmp_path, monkeypatch):

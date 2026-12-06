@@ -6,7 +6,7 @@
 
 | 关键字 | 说明 | model 属性 | data 属性 |
 |--------|------|-----------|-----------|
-| **navigate** | 导航到 URL（无浏览器时自动创建）；移动端支持 `app://android/包名/Activity` 和 `app://ios/BundleId` 格式启动 App | — | URL / GlobalValue 引用 / app:// URI |
+| **navigate** | 导航到 URL（无浏览器时自动创建）；移动端支持 `app://android/包名/Activity`、`app://ios/BundleId` 和 `app://harmony/bundleName/abilityName` 格式启动 App | — | URL / GlobalValue 引用 / app:// URI |
 | **close** | 关闭浏览器及移动端驱动（同时释放 android/ios 驱动缓存） | — | — |
 | **type** | UI 批量输入（PC 端 / 移动端统一） | 模型名 | DataID |
 | **verify** | 批量验证（UI / 接口通用）；UI 模型自动重试到期望值（v11.6.0，[§5.7](#57-verify-期望值操作符原生断言与自动重试v1160)） | 模型名 | DataID（自动查 `模型名_verify` 表） |

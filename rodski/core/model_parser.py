@@ -24,7 +24,9 @@ LEGACY_DRIVER_TYPES = {
     "macos",
     "android",
     "ios",
-    # 平台无关移动端标记：运行期由 keyword_engine 按 global Platform 解析为 android/ios
+    # v11.14.0：鸿蒙 HarmonyOS NEXT 手机（hmdriver2，需 rodski[harmony]；SSPEC-010）
+    "harmony",
+    # 平台无关移动端标记：运行期由 keyword_engine 按 global Platform 解析为 android/ios/harmony
     "mobile",
     # v11.13.0：经 rodski-gui-agent I/O 通道驱动任意 GUI（需 rodski[gui-agent]）
     "gui_agent",
@@ -38,6 +40,8 @@ VALID_LOCATOR_TYPES = [
     "vision", "ocr", "vision_bbox", "vision_image",
     # v11.6.0 页面级属性（A1/C1）
     "page",
+    # v11.14.0 鸿蒙控件定位（SSPEC-010 C-3）：desc/description = 控件描述，type = 控件类型
+    "desc", "description", "type",
 ]
 
 # v11.6.0: page 定位类型的合法取值
@@ -213,7 +217,7 @@ class ModelParser:
                 loc_value = (loc.text or '').strip()
                 loc_priority_attr = loc.get('priority')
                 loc_priority = int(loc_priority_attr) if loc_priority_attr is not None else 1
-                # platform 属性可选：android/ios，缺省为 None（通用，适用所有平台）
+                # platform 属性可选：android/ios/harmony，缺省为 None（通用，适用所有平台）
                 loc_platform = (loc.get('platform') or '').strip() or None
                 # v11.6.0 (C2): frame 属性可选，iframe 的 CSS 选择器（多层用 >> 串联）
                 loc_frame = (loc.get('frame') or '').strip() or None

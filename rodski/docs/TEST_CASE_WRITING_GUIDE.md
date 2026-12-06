@@ -1,7 +1,7 @@
 # RodSki 用例编写指南
 
-**版本**: v11.13.0
-**日期**: 2026-11-20
+**版本**: v11.14.0
+**日期**: 2026-12-03
 **适用框架**: RodSki v11.10.0+
 
 ---
@@ -1274,7 +1274,7 @@ GlobalValue.DefaultValue.WaitTime     → "0"
 | DefaultValue | RunTimeout | `run` 外部脚本的超时，单位**秒**；单步可用 `test_step` 的 `timeout` 属性覆盖（v11.12.0，见 [§8.6](#86-run--沙箱代码执行)） | `300`（不设置） |
 | DefaultValue | SessionMode | 浏览器会话：`isolated` / `shared_browser` / `shared_session`（v11.6.0） | isolated |
 | DefaultValue | EvidenceMode | 截图证据：`full` / `concise`（v11.6.0） | full |
-| DefaultValue | Platform | `driver_type="mobile"` 模型的平台回退值：`Mobile.Platform` 未设置时才读取，都没有时为 `android`（见 [§14.3](#143-mobile-globalvalue-配置)） | android / ios |
+| DefaultValue | Platform | `driver_type="mobile"` 模型的平台回退值：`Mobile.Platform` 未设置时才读取，都没有时为 `android`（见 [§14.3](#143-mobile-globalvalue-配置)） | android / ios / harmony |
 | Roam | Enabled | 漫游全局开关；只有 `是` 才允许显式漫游 | 是 / 否 |
 | Roam | MaxVariantsPerCase | 单个基础用例最多执行的漫游变体数 | 5 |
 | Roam | MaxDurationSeconds | 单个漫游会话时长上限（秒） | 120 |
@@ -1630,7 +1630,7 @@ INSERT INTO rs_field VALUES ('PayAPI', 'D001', 'txn_no', 'TXN${date(today, %Y%m%
 
 | 关键字 | 说明 | model 属性 | data 属性 |
 |--------|------|-----------|-----------|
-| **navigate** | 导航到 URL（无浏览器时自动创建）；移动端支持 `app://android/包名/Activity` 和 `app://ios/BundleId` 格式启动 App | — | URL / GlobalValue 引用 / app:// URI |
+| **navigate** | 导航到 URL（无浏览器时自动创建）；移动端支持 `app://android/包名/Activity`、`app://ios/BundleId` 和 `app://harmony/bundleName/abilityName` 格式启动 App | — | URL / GlobalValue 引用 / app:// URI |
 | **close** | 关闭浏览器及移动端驱动（同时释放 android/ios 驱动缓存） | — | — |
 | **type** | UI 批量输入（PC 端 / 移动端统一） | 模型名 | DataID |
 | **verify** | 批量验证（UI / 接口通用）；UI 模型自动重试到期望值（v11.6.0，[§5.7](#57-verify-期望值操作符原生断言与自动重试v1160)） | 模型名 | DataID（自动查 `模型名_verify` 表） |
@@ -2075,6 +2075,7 @@ rodski run case/ --record
 
 # 移动端：临时切换平台、指定设备（覆盖 Mobile.Platform / Mobile.UDID）
 rodski run case/ --platform ios --udid <设备UDID>
+rodski run case/ --platform harmony --udid <hdc 设备号>   # 鸿蒙（v11.14.0）
 
 # 附加到已启动的远程调试浏览器，复用其页面与登录态（仅 Web；此时 --headless / --browser 不生效）
 rodski run case/ --cdp :9222
@@ -2530,7 +2531,7 @@ rodski run case/login/flow.xml --case-id LOGIN_FLOW        # 不经计划：只�
 - `execute="否"` 停用整个套，套内用例记 `SKIP`。`max_parallel` 限制同一计划同时执行的套数。
 - `tags` 写对执行环境的附加要求（如 `内网`），rodski 只透传给执行方。
 
-**能力按整条用例算**：rodski 自动从用例步骤用到的模型推出每个套需要的执行能力（`web` / `android` / `ios` / `desktop`；接口、DB 归 `web`）。一条用例同时用了 Web、App、DB，它所在的套就需要能同时提供浏览器和 Android 设备的执行器，用例不会被拆开。`driver_type="mobile"` 的平台依次取 `--platform`、`Mobile.Platform`、`DefaultValue.Platform`；`run` 步骤（fun/ 脚本或内置函数）不计入能力。数据驱动的实例跟着模板用例留在同一个套里，按行顺序执行。
+**能力按整条用例算**：rodski 自动从用例步骤用到的模型推出每个套需要的执行能力（`web` / `android` / `ios` / `harmony` / `desktop`；接口、DB 归 `web`）。一条用例同时用了 Web、App、DB，它所在的套就需要能同时提供浏览器和 Android 设备的执行器，用例不会被拆开。`driver_type="mobile"` 的平台依次取 `--platform`、`Mobile.Platform`、`DefaultValue.Platform`；`run` 步骤（fun/ 脚本或内置函数）不计入能力。数据驱动的实例跟着模板用例留在同一个套里，按行顺序执行。
 
 **命令**（模块目录下执行）
 
@@ -2839,7 +2840,7 @@ export ANTHROPIC_API_KEY=your_api_key
 
 ### 14.1 平台标识
 
-移动端模型使用 `driver_type="android"` 或 `driver_type="ios"`：
+移动端模型使用 `driver_type="android"`、`driver_type="ios"` 或 `driver_type="harmony"`（鸿蒙，v11.14.0，见 [§14.7](#147-鸿蒙-harmonyos-nextv11140)）：
 
 ```xml
 <model name="QQMusicSearch" type="ui" driver_type="android">
@@ -2861,11 +2862,15 @@ export ANTHROPIC_API_KEY=your_api_key
 
 <!-- iOS -->
 <test_step action="navigate" model="" data="app://ios/com.example.app"/>
+
+<!-- 鸿蒙（v11.14.0） -->
+<test_step action="navigate" model="" data="app://harmony/com.example.app/EntryAbility"/>
 ```
 
 **URI 格式**：
 - Android: `app://android/{包名}/{Activity名}`（Activity 可省略）
 - iOS: `app://ios/{BundleId}`
+- 鸿蒙: `app://harmony/{bundleName}/{abilityName}`（abilityName 可省略，省略时启动应用主 Ability）
 
 也可通过 GlobalValue 引用：
 
@@ -2891,12 +2896,12 @@ export ANTHROPIC_API_KEY=your_api_key
 
 | Key | 说明 | 默认值 |
 |-----|------|--------|
-| `Platform` | 平台类型：`android` / `ios`；`driver_type="mobile"` 模型按它选平台，CLI `--platform` 可覆盖。未设置时回退到 `DefaultValue.Platform` | `android` |
+| `Platform` | 平台类型：`android` / `ios` / `harmony`；`driver_type="mobile"` 模型按它选平台，CLI `--platform` 可覆盖。未设置时回退到 `DefaultValue.Platform`；填了其他值直接报「不支持的平台」（v11.14.0 起不再退回 android） | `android` |
 | `AppiumServer` | Appium 服务地址 | `http://localhost:4723` |
 | `DeviceName` | 设备名称或序列号 | `Android` |
-| `UDID` | 目标设备（透传 `appium:udid`）；多设备并发时必填，否则 Appium 会选第一台设备；CLI `--udid` 可覆盖 | — |
-| `AppPackage` | Android 包名 | — |
-| `AppActivity` | Android 启动 Activity | — |
+| `UDID` | 目标设备（透传 `appium:udid`）；多设备并发时必填，否则 Appium 会选第一台设备；CLI `--udid` 可覆盖。鸿蒙下是 `hdc list targets` 的设备号 | — |
+| `AppPackage` | Android 包名；鸿蒙为 bundleName | — |
+| `AppActivity` | Android 启动 Activity；鸿蒙为 abilityName（可空） | — |
 | `BundleId` | iOS Bundle ID | — |
 | `AppTarget` | app:// URI（供 navigate 引用，框架本身不读取） | — |
 | `NoReset` | 是否保留应用状态（`true`/`false`） | `false` |
@@ -2982,6 +2987,65 @@ vision 定位请求
 - ✅ 视觉定位器（vision/ocr/vision_bbox）在移动端完全支持
 - ❌ 移动端不支持 `evaluate`（无 JavaScript 执行环境）
 - ❌ 不新增 `swipe`、`long_press` 等独立关键字，通过数据表动作值或 `run` 脚本实现
+
+### 14.7 鸿蒙 HarmonyOS NEXT（v11.14.0）
+
+rodski 通过 [hmdriver2](https://github.com/codematrixer/hmdriver2)（MIT）驱动鸿蒙 NEXT 手机，写法与 Android 用例一致：同样的 17 个关键字、同样的模型 / 数据 / 用例结构，只是平台名换成 `harmony`。
+
+**环境准备**：
+
+1. `pip install 'rodski[harmony]'`（安装 `hmdriver2==1.4.4`）；没装时只有鸿蒙用例报错并提示安装命令，其他平台不受影响。
+2. 安装 DevEco Studio 或 HarmonyOS command-line-tools，把 `hdc` 加入 `PATH`，或设置环境变量 `HM_SDK_HOME` 指向 SDK 根目录（rodski 会在其下的 `toolchains` 目录里找 `hdc`）。
+3. 手机打开开发者模式与 USB 调试，`hdc list targets` 能看到设备号。
+
+**平台名**：模型 `driver_type="harmony"`（或 `driver_type="mobile"` + `Mobile.Platform=harmony`）、定位器 `platform="harmony"`、`app://harmony/...`、CLI `--platform harmony`、`gui_agent.platform=harmony` 都用小写 `harmony`。
+
+**设备号**：`hdc list targets` 输出的连接键（真机为序列号，模拟器 / 网络连接为 `ip:port`）。来源优先级：CLI `--udid` > 工厂下发 > `Mobile.UDID`。
+
+- 只有一台在线：不填也会自动用它；
+- 多台在线却没指定，或指定的设备不在线：报错并列出在线设备号（不会自动换设备）。
+
+**应用**：`Mobile.AppPackage` 填 bundleName，`Mobile.AppActivity` 填 abilityName（可空）；驱动创建时不自动启动应用，用 `navigate app://harmony/<bundleName>[/<abilityName>]` 启动。应用未安装时报错写明 bundleName 与设备号。
+
+**定位类型**：
+
+| type | 含义 | 示例 |
+|------|------|------|
+| `id` | 控件 id | `<location type="id" platform="harmony">login_btn</location>` |
+| `text` | 文本完全匹配 | `<location type="text" platform="harmony">登录</location>` |
+| `desc` / `description` | 控件描述 | `<location type="desc" platform="harmony">提交按钮</location>` |
+| `type` / `class` | 控件类型 | `<location type="type" platform="harmony">Button</location>` |
+| `xpath` | 控件树 xpath | `<location type="xpath" platform="harmony">//Button[@text='登录']</location>` |
+| `vision` / `ocr` / `vision_bbox` | 视觉定位（截图） | 与其他平台相同 |
+
+其他类型（`css`、`resource-id`、`accessibility_id` 等）报「鸿蒙不支持的定位类型」。`desc` / `description` / `type` 目前只有鸿蒙驱动支持，跨平台模型里请给它们加 `platform="harmony"`。
+
+**按键**：`BACK` / `HOME` / `ENTER` / `DELETE` / `TAB` / `ESCAPE` / `MENU` / `SPACE` / `VOLUME_UP` / `VOLUME_DOWN` 映射为鸿蒙键码（没有 `SEARCH`）；也可以直接写数字键码。
+
+**输入**：`type` 输入框时先点击聚焦再清空、输入（中文输入需要焦点）。
+
+**与 gui_step 混用**：`gui_agent.platform=harmony` 时 gui_step 走鸿蒙设备（需 `rodski[gui-agent]`，rodski-gui-agent ≥ 0.4.0.0）；`gui_agent.serial` 未填时继承上面的设备号。gui_step 之后第一次用到鸿蒙驱动时，rodski 会先检查连接，失效则自动重连一次。
+
+**暂不支持**：`select`（下拉选择，请改为点击选项）、驱动级用例录屏（`--record-mode auto` 下鸿蒙用例不录像）。
+
+```xml
+<!-- model.xml -->
+<model name="LoginScreen" type="ui" driver_type="harmony">
+  <element name="username">
+    <type>input</type>
+    <location type="id" priority="1">username_input</location>
+    <location type="text" priority="2">请输入用户名</location>
+  </element>
+  <element name="loginBtn">
+    <type>button</type>
+    <location type="text">登录</location>
+  </element>
+</model>
+```
+
+```bash
+rodski run case/ --platform harmony --udid 23E0223B0F000000
+```
 
 ---
 

@@ -416,3 +416,65 @@ class TestAppiumVideoSizeFallback:
         ex.config.config["recording"]["appium_video_size"] = "720x1560"
         ex.execute_case(_case("TC_VS1", [NAV_APP]))
         assert mob.recording_video_size == "720x1560"
+
+
+# ── v11.14.0 鸿蒙驱动适配 v11.13.1 取证机制（Mock，真机未验）─────────────────
+
+NAV_HARMONY = {"action": "navigate", "model": "", "data": "app://harmony/com.huawei.hmos.settings"}
+
+
+def _harmony_driver() -> Mock:
+    """HarmonyDriver 形态：可截图、声明不支持驱动级录屏（无 start_case_recording）。"""
+    drv = Mock(spec=["screenshot", "start_app", "close", "recording_backend",
+                     "recording_unsupported", "_is_closed", "serial"])
+    drv.recording_backend = None
+    drv.recording_unsupported = True
+    drv._is_closed = False
+    drv.serial = "HM-TEST-0001"
+    drv.start_app = Mock(return_value=True)
+    drv.screenshot = Mock(side_effect=_write_png)
+    return drv
+
+
+class TestHarmonyEvidence:
+    def test_scan_recognizes_navigate_app_harmony(self, tmp_path):
+        ex = _executor(tmp_path, _idle_web_driver(), _harmony_driver())
+        assert ex._case_nonweb_driver_types(_case("TC_H0", [NAV_HARMONY])) == ["harmony"]
+
+    def test_active_driver_returns_cached_harmony(self):
+        web, hm = _idle_web_driver(), _harmony_driver()
+        eng = object.__new__(KeywordEngine)
+        eng.driver = web
+        eng._desktop_drivers = {"harmony": hm}
+        eng._evidence_driver_type = "harmony"
+        assert eng.active_driver() is hm
+
+    @pytest.mark.parametrize("recording", [False, True])
+    def test_step_screenshots_on_harmony_no_recording(self, tmp_path, recording):
+        web, hm = _idle_web_driver(), _harmony_driver()
+        ex = _executor(tmp_path, web, hm, recording=recording)
+        result = ex.execute_case(_case("TC_H1", [NAV_HARMONY, {"action": "wait", "model": "", "data": "0"}]))
+        assert result["status"] == "PASS"
+        hm.start_app.assert_called_once()
+        # 步骤截图在鸿蒙驱动上取并登记；不对空白浏览器截图 / 录像
+        assert hm.screenshot.call_count >= 1
+        step0 = result["steps"][0]
+        assert step0["action"] == "navigate" and step0.get("screenshot")
+        assert (ex.result_writer.current_run_dir / step0["screenshot"]).is_file()
+        web.screenshot.assert_not_called()
+        web.start_case_recording.assert_not_called()
+        # 鸿蒙不录像，auto 下也不退回 screen 录本机桌面
+        assert result["recording_path"] == ""
+        assert getattr(ex, "_screen_recorder", None) is None
+        assert ex._active_recording_backend is None
+
+    def test_explicit_screenshot_written_to_result_dir(self, tmp_path):
+        web, hm = _idle_web_driver(), _harmony_driver()
+        ex = _executor(tmp_path, web, hm, recording=False)
+        result = ex.execute_case(_case("TC_H2", [NAV_HARMONY,
+                                                  {"action": "screenshot", "model": "", "data": "hm.png"}]))
+        assert result["status"] == "PASS"
+        shot = result["steps"][1].get("screenshot")
+        assert shot and shot.endswith("hm.png")
+        assert (ex.result_writer.current_run_dir / shot).is_file()
+        web.screenshot.assert_not_called()

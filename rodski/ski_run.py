@@ -99,7 +99,7 @@ def _business_model_needs_browser(business_model: ET.Element, driver_types: dict
     元数据覆盖。``assert`` 既可能是接口断言也可能是页面断言，因此只有在
     关联模型是 web/未知类型时才计入浏览器需求。
     """
-    non_browser_drivers = {"interface", "database", "android", "ios", "mobile", "gui_agent"}
+    non_browser_drivers = {"interface", "database", "android", "ios", "harmony", "mobile", "gui_agent"}
     for step in business_model.iter("test_step"):
         action = (step.get("action") or "").strip().lower()
         if action in _BUSINESS_UI_ACTIONS:

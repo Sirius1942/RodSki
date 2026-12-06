@@ -37,10 +37,10 @@ def setup_parser(subparsers):
     compile_p.add_argument("plan_id", help="计划 ID（可带 @ 前缀）")
     compile_p.add_argument("--json", action="store_true", help="输出 JSON 清单（schema rodski.plan-manifest/1）")
     compile_p.add_argument("--output", default=None, help="同时把 JSON 清单写入文件")
-    compile_p.add_argument("--platform", default=None, choices=["android", "ios"],
+    compile_p.add_argument("--platform", default=None, choices=["android", "ios", "harmony"],
                            help="driver_type=mobile 的平台（默认读 globalvalue Mobile.Platform）")
     compile_p.add_argument("--allow-cross-platform-plan", action="store_true", dest="allow_cross_platform_plan",
-                           help="允许一个测试套同时需要 android 与 ios")
+                           help="允许一个测试套同时需要多个移动平台（android / ios / harmony）")
 
     # create
     create_p = sub.add_parser("create", help="创建新 plan")

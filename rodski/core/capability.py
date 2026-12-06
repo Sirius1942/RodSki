@@ -6,12 +6,12 @@
 能力词表（粗分类）：
 
 - ``web``：driver_type=web、接口模型、数据库模型、无 model 的 navigate / launch 网页地址
-- ``android`` / ``ios``：对应 driver_type；driver_type=mobile 按 Mobile.Platform 解析；
-  无 model 的 ``navigate app://android/...`` / ``app://ios/...``
+- ``android`` / ``ios`` / ``harmony``（v11.14.0）：对应 driver_type；driver_type=mobile 按 Mobile.Platform 解析；
+  无 model 的 ``navigate app://android/...`` / ``app://ios/...`` / ``app://harmony/...``
 - ``desktop``：driver_type=windows / macos / other；windows / macos 另生成 ``os:windows`` / ``os:macos`` 标签
 - ``gui-<os>``（v11.13.0）：driver_type=gui_agent 的模型、``<gui_step>``、只有 ``<description>`` 的用例、
   或 globalvalue ``perception_backend=gui_agent`` 下的 UI 步骤；``<os>`` 取 ``gui_agent.platform``
-  （linux / macos / windows / android，缺省 linux）
+  （linux / macos / windows / android / harmony，缺省 linux）
 
 用例能力 = 全部步骤（三阶段、scenario / if / loop 内部、business_call 引用的业务模型路径节点）能力的并集。
 """
@@ -25,12 +25,14 @@ from typing import Dict, Iterable, List, Optional, Set
 WEB = "web"
 ANDROID = "android"
 IOS = "ios"
+HARMONY = "harmony"
 DESKTOP = "desktop"
-CAPABILITIES = (WEB, ANDROID, IOS, DESKTOP)
-MOBILE_CAPABILITIES = frozenset({ANDROID, IOS})
+CAPABILITIES = (WEB, ANDROID, IOS, HARMONY, DESKTOP)
+MOBILE_CAPABILITIES = frozenset({ANDROID, IOS, HARMONY})
 GUI_PREFIX = "gui-"
 _GUI_OS = {"linux": "linux", "ubuntu": "linux", "macos": "macos", "mac": "macos", "darwin": "macos",
-           "osx": "macos", "windows": "windows", "win": "windows", "win32": "windows", "android": "android"}
+           "osx": "macos", "windows": "windows", "win": "windows", "win32": "windows", "android": "android",
+           "harmony": "harmony"}
 
 _DESKTOP_OS_TAG = {"windows": "os:windows", "macos": "os:macos"}
 
@@ -81,12 +83,19 @@ def read_globalvalue(module_dir: Path, group_name: str, var_name: str) -> str:
 
 
 def resolve_mobile_platform(module_dir: Path, platform: Optional[str] = None) -> str:
-    """driver_type=mobile 的目标平台：显式参数 → Mobile.Platform → DefaultValue.Platform。"""
+    """driver_type=mobile 的目标平台：显式参数 → Mobile.Platform → DefaultValue.Platform。
+
+    都没配置返回空串（调用方报「无法确定平台」）；v11.14.0 起配置了不认识的平台名
+    直接抛 CapabilityError「不支持的平台」（SSPEC-010 C-1），不再当作未配置。
+    """
     value = (platform or "").strip().lower()
     if not value:
         value = (read_globalvalue(module_dir, "Mobile", "Platform")
                  or read_globalvalue(module_dir, "DefaultValue", "Platform")).strip().lower()
-    return value if value in MOBILE_CAPABILITIES else ""
+    if value and value not in MOBILE_CAPABILITIES:
+        raise CapabilityError(
+            f"不支持的平台: {value}（Mobile.Platform 可选 {' / '.join(sorted(MOBILE_CAPABILITIES))}）")
+    return value
 
 
 def resolve_globalvalue_ref(module_dir: Path, value: str) -> str:
@@ -105,6 +114,8 @@ def navigate_target_capability(target: str) -> Optional[str]:
         return ANDROID
     if lower.startswith("app://ios/"):
         return IOS
+    if lower.startswith("app://harmony/"):
+        return HARMONY
     return WEB if lower else None
 
 
@@ -198,14 +209,14 @@ class CapabilityResolver:
         dt = (driver_type or "").strip().lower()
         if dt in {"web", "interface", "database", ""}:
             return WEB
-        if dt in {"android", "ios"}:
+        if dt in MOBILE_CAPABILITIES:
             return dt
         if dt == "mobile":
             platform = self.mobile_platform()
             if not platform:
                 raise CapabilityError(
                     f"{where}使用 driver_type=\"mobile\" 的模型，但无法确定平台：请在 data/globalvalue.xml 的 "
-                    f"Mobile 组配置 Platform（android / ios），即 Mobile.Platform"
+                    f"Mobile 组配置 Platform（android / ios / harmony），即 Mobile.Platform"
                 )
             return platform
         if dt in {"windows", "macos", "other"}:

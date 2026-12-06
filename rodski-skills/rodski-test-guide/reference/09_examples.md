@@ -162,6 +162,7 @@ rodski run case/ --record
 
 # 移动端：临时切换平台、指定设备（覆盖 Mobile.Platform / Mobile.UDID）
 rodski run case/ --platform ios --udid <设备UDID>
+rodski run case/ --platform harmony --udid <hdc 设备号>   # 鸿蒙（v11.14.0）
 
 # 附加到已启动的远程调试浏览器，复用其页面与登录态（仅 Web；此时 --headless / --browser 不生效）
 rodski run case/ --cdp :9222

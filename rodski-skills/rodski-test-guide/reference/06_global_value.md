@@ -109,7 +109,7 @@ GlobalValue.DefaultValue.WaitTime     → "0"
 | DefaultValue | RunTimeout | `run` 外部脚本的超时，单位**秒**；单步可用 `test_step` 的 `timeout` 属性覆盖（v11.12.0，见 [§8.6](#86-run--沙箱代码执行)） | `300`（不设置） |
 | DefaultValue | SessionMode | 浏览器会话：`isolated` / `shared_browser` / `shared_session`（v11.6.0） | isolated |
 | DefaultValue | EvidenceMode | 截图证据：`full` / `concise`（v11.6.0） | full |
-| DefaultValue | Platform | `driver_type="mobile"` 模型的平台回退值：`Mobile.Platform` 未设置时才读取，都没有时为 `android`（见 [§14.3](#143-mobile-globalvalue-配置)） | android / ios |
+| DefaultValue | Platform | `driver_type="mobile"` 模型的平台回退值：`Mobile.Platform` 未设置时才读取，都没有时为 `android`（见 [§14.3](#143-mobile-globalvalue-配置)） | android / ios / harmony |
 | Roam | Enabled | 漫游全局开关；只有 `是` 才允许显式漫游 | 是 / 否 |
 | Roam | MaxVariantsPerCase | 单个基础用例最多执行的漫游变体数 | 5 |
 | Roam | MaxDurationSeconds | 单个漫游会话时长上限（秒） | 120 |

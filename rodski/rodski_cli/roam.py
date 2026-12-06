@@ -50,9 +50,9 @@ def setup_parser(subparsers):
     parser.add_argument("--trace", action="store_true", help="启用 observability 并导出 trace.json")
     parser.add_argument(
         "--platform",
-        choices=["android", "ios"],
+        choices=["android", "ios", "harmony"],
         default=None,
-        help="移动端平台（android/ios），覆盖 globalvalue.xml Mobile.Platform",
+        help="移动端平台（android/ios/harmony），覆盖 globalvalue.xml Mobile.Platform",
     )
     parser.add_argument(
         "--force-compliance",

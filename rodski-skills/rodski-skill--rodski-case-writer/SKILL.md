@@ -38,7 +38,8 @@ AI 首轮写 RodSki 用例最常踩的坑。本表与 `rodski capabilities` 输�
 5. 仅在需要时读取最小相关参考：`ui-patterns.md`、`api-db-patterns.md`、`table-controls.md`、`locator-failures.md`、`element-probe.md`、`vision-locators.md`、`business-model.md` 或 `style.md`
    - 新增/修复 Web UI 定位器，且 DOM 属性未由用户或现有 model 提供时，先读 `element-probe.md`：用 Playwright MCP（`.mcp.json` 已注册）打开真实页面、`browser_snapshot` 取可访问性树、按 `style.md` 阶梯挑已确认存在的稳定选择器，不要凭描述瞎猜定位器。传统 DOM 定位失效（动态 canvas、无属性、跨语言）时再读 `vision-locators.md`。
 6. 当任务是长流程、跨角色、端到端、多状态流转，或其他检查点驱动任务时，读取 `references/long-flow.md`
-7. 当任务涉及 `business/*.xml`、`<business_call>`、场景法（基本流/备选流/异常流）或一个业务存在多条分支路径需要逐条覆盖时，读取 `references/business-model.md`
+7. 当任务涉及手机 App（`driver_type` 为 `android` / `ios` / `harmony` / `mobile`，或 `navigate app://...`）时，读取 `references/mobile-platforms.md`（平台名、设备号、鸿蒙定位类型与限制）
+8. 当任务涉及 `business/*.xml`、`<business_call>`、场景法（基本流/备选流/异常流）或一个业务存在多条分支路径需要逐条覆盖时，读取 `references/business-model.md`
 
 目标仓库中的 `TEST_CASE_WRITING_GUIDE.md`（没有时以当前 RodSki 版本随附的指南为准）是只读参考文档，也是 RodSki 用例编写的核心约束。用它设计和审查用例，并确保编写的用例符合其要求。用例工作期间不要修改、同步覆盖、追加笔记或以其他方式编辑它。
 
@@ -79,7 +80,7 @@ python3 scripts/sync_test_case_guide.py \
 - 将本地 `TEST_CASE_WRITING_GUIDE.md` 视为只读参考材料和用例编写核心约束：用例设计必须符合其要求。结合当前 CLI `--version`/`--help` 和目标模块现有风格，把它们作为实时事实来源。受支持关键字、定位器类型和特殊值的**权威清单以 `rodski capabilities` 为准**（当前 CLI 顶层 `--help` 列出 `capabilities` 时调用，取其 `supported_keywords`/`locator_types`/`special_values`）；本技能、`CLAUDE.md`/`AGENTS.md`、参考笔记和 guide 里出现的关键字名单只是示例和常见幻觉提示，不要当成完整白名单或硬编码事实来源。如果本技能、参考笔记、capabilities 输出、XSD 或 guide 相互冲突，不要静默猜测；运行最窄的 dry-run/help 检查并报告不一致。
 - 保持 RodSki 三元结构一致：Case 只编排动作，Model 定义 UI 元素/API 字段/DB 字段，输入和期望数据放在 `data/data.sqlite`；全局变量放在 `data/globalvalue.xml`。
 - **何时用全局变量**（`data/globalvalue.xml`，引用写 `GlobalValue.组名.变量名`，Case 的 `data`、数据表字段值、模型里都能用）：判断标准是"换一个环境就要改"或"整个模块共用、与单条用例无关"。
-  - 该用：站点 URL / API 基址、与环境绑定的测试账号、数据库连接组（与模型 `connection` 同名）、移动端 `Platform/UDID/AppPackage`、框架执行策略 `DefaultValue.WaitTime`（毫秒）/ `AutoWait`（毫秒，所有查找测试对象步骤的自动等待上限；不设置默认 10000，`0` = 关闭）/ `DialogPolicy` / `SessionMode` / `EvidenceMode`。
+  - 该用：站点 URL / API 基址、与环境绑定的测试账号、数据库连接组（与模型 `connection` 同名）、移动端 `Platform/UDID/AppPackage`（`Platform` 取 `android` / `ios` / `harmony`）、框架执行策略 `DefaultValue.WaitTime`（毫秒）/ `AutoWait`（毫秒，所有查找测试对象步骤的自动等待上限；不设置默认 10000，`0` = 关闭）/ `DialogPolicy` / `SessionMode` / `EvidenceMode`。
   - 不该用：单条用例的输入与期望值（放 `data.sqlite`）、运行时产生的值（订单号、token → `set/get`、`${Return[-N]}`、`auto_capture`）、只有一两条用例用到的常量、生产或个人真实凭据。
   - 用例、模型、数据表里不要写死环境地址；写成 `GlobalValue.DefaultValue.URL/...`，换环境时只改 `globalvalue.xml`（与 `rodski-skill--switch-rodski-env` 的约定一致）。详见 GUIDE §6.0。
 - 导航使用 `navigate`。不要写 `open`。
@@ -135,6 +136,7 @@ python3 scripts/rodski_case_guard.py \
 - `references/api-db-patterns.md`：API/DB send/verify/run/DB 指导。
 - `references/table-controls.md`：表格、弹窗、下拉框、富文本和复杂控件模式。
 - `references/locator-failures.md`：定位失败、优先级、等待、重试和性能分诊模式。
+- `references/mobile-platforms.md`：移动端平台（Android / iOS / 鸿蒙 harmony）写法速查、设备号规则、鸿蒙支持的定位类型与限制。
 - `references/business-model.md`：业务模型（`business/*.xml` + `<business_call>`）的编写规则、数据表约定、校验命令和常见错误。
 - `scripts/rodski_case_guard.py`：常见 RodSki 幻觉、过多固定 `wait`、结构漂移的静态 guard；并校验 case 内 `@model`/裸 DataID/`GlobalValue.Group.Var` 能否在同模块 model.xml、data.sqlite、globalvalue.xml 解析（dry-run 不查这些跨文件引用）。
 - `scripts/rodski_preflight.py`：用例完成前的一条龙校验，按序跑 capabilities → guard → data validate → dry-run，首个失败步骤短路并指出失败点。整模块收尾校验优先用它。

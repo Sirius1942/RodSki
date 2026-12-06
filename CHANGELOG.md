@@ -1,6 +1,33 @@
 # Changelog
 
 
+## [11.14.0] - 2026-12-03
+
+### Added：鸿蒙 HarmonyOS NEXT 手机（REQ-019 / SREQ-010 / SSPEC-010，17 个关键字、`result.xsd` 不变）
+
+- **HarmonyDriver**（`drivers/harmony_driver.py`）：底层 hmdriver2==1.4.4（MIT），可选依赖 `pip install 'rodski[harmony]'`，另需本机 hdc（`PATH` 或 `HM_SDK_HOME`）。hmdriver2 懒导入：未安装时只有鸿蒙用例报错，信息含安装命令；其他平台导入不受影响。驱动遵守 AutoWait 契约（probe 即时、动作接受 `timeout_ms`）。
+- **平台名 `harmony`**（C-1）：`model.xsd` `driver_type`、`location@platform`，`Mobile.Platform`，`--platform`（run / queue / plan compile / roam），`gui_agent.platform`，执行能力 `harmony` / `gui-harmony`。
+- **`navigate app://harmony/{bundleName}[/{abilityName}]`**（C-4）：`Mobile.AppPackage` = bundleName，`Mobile.AppActivity` = abilityName（可空，空时启动主 Ability）；应用未安装时报错写明 bundleName 与设备号。
+- **定位类型**（C-3）：id / text / `desc`|`description` / `type`|`class` / xpath，及视觉定位；`model.xsd` 新增 `desc`、`description`、`type`（鸿蒙专用）。其他类型报「鸿蒙不支持的定位类型」。
+- **按键**：BACK / HOME / ENTER / DELETE / TAB / ESCAPE / MENU / SPACE / VOLUME_UP / VOLUME_DOWN 映射为鸿蒙键码，也接受数字键码。`type` 先点击聚焦再清空、输入。
+- **设备号**（C-2，`core/harmony_device.py`）：hdc 连接键；`--udid` > 工厂下发 > `Mobile.UDID`；只有一台在线自动选用，多台在线未指定或指定设备不在线时报错并列出在线设备号。`rodski queue` 用 `hdc list targets` 发现设备（`ip:port` 计为模拟器）。
+- **gui-agent 设备号透传**（C-2 / C-5）：`gui_agent.serial` 未填时 android / harmony 继承 `Mobile.UDID`；SDK `run_task` 支持 `serial` 时直接传，旧 SDK 改为 `open_io(platform, serial=...)` 后传入 io。`rodski[gui-agent]` 放宽为 `rodski-gui-agent>=0.3,<0.5`（鸿蒙需 ≥ 0.4.0.0）。
+- **C-7**：gui_step 之后第一次取鸿蒙驱动时先探活，连接失效自动重连一次；重连失败按驱动停止（CRITICAL）处理。
+
+### Changed：不认识的平台名报错
+
+`Mobile.Platform` / `DefaultValue.Platform` / globalvalue 中填了 android / ios / harmony 以外的值，运行期、能力解析、`rodski queue` 平台推导一律报「不支持的平台」；此前静默退回 android。未填时仍默认 android。
+
+### 暂不支持（鸿蒙）
+
+`select`（下拉选择）与驱动级用例录屏（`--record-mode auto` 下鸿蒙用例不录像）。本版本未经鸿蒙真机验证（开发机已装 hdc，但未连鸿蒙真机），真机验收见迭代 71 验收清单。
+
+### Changed：合入 v11.13.1 手机取证修复，鸿蒙驱动同步适配
+
+- 本版本包含 v11.13.1 的全部修复（见下方 [11.13.1]）：截图 / 录像跟随当前活跃驱动、失败步骤入 steps、`screenshot` 关键字写结果目录、Appium 录屏 timeLimit 与分辨率回退。
+- 鸿蒙用例按同一机制取证：步骤截图、失败截图与 `screenshot` 关键字都对 HarmonyDriver 截图（纯鸿蒙用例不为截图拉起 Playwright 空白浏览器）；用例驱动扫描认出无 model 的 `navigate app://harmony/...`。
+- 录像判断改为看本用例的录像目标驱动（v11.13.1 起不再是 `self.driver`）：HarmonyDriver 声明 `recording_unsupported`，`--record-mode auto` 下鸿蒙用例不录像，也不会退回 screen 录本机桌面；显式 `--record-mode screen` 行为不变。
+
 ## [11.13.1] - 2026-12-03
 
 ### Fixed：手机用例取证（截图 / 录像 / 失败步骤）
