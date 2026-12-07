@@ -9,7 +9,7 @@
 | 关键字 | 用途 |
 |--------|------|
 | `navigate` | 导航到 URL（无浏览器时自动创建） |
-| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（数据行写 `app_path` / `app_name`）；Web 模型或 model 为空时只接受 http(s) URL，等同 `navigate` |
+| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（数据行写 `app_path` / `app_name`）；移动端模型数据行写 `app_package` / `bundle_id` / `bundle_name`，可选 `restart` / `clear_data`（v11.15.0）；Web 模型或 model 为空时只接受 http(s) URL，等同 `navigate` |
 | `close` | 关闭浏览器 |
 | `type` | UI 批量输入（PC/移动端统一） |
 | `verify` | 批量验证（UI + 接口 + DB）；UI 模型自动重试到期望值，支持 `$count` / `$exists` / `$visible` 等原生断言（v11.6.0） |

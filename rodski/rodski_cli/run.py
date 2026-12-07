@@ -1408,6 +1408,9 @@ def _handle_execute(case_path: Path, module_dir: Path, args, plan_path: Optional
             exclude_tags=exclude_tags,
             filter_case_ids=selector_filters.get("filter_case_ids"),
         )
+        # SREQ-012 C-3：解密得到的明文不进 JSON / --output / 汇总
+        from rodski.core.secret_store import mask_value as _mask_secret_values
+        results = _mask_secret_values(results)
         duration = time.time() - start_time
 
         # v8.2.0 Hooks 机制：on_run_end 外部命令 hook（不影响退出码，仅通知）
@@ -1738,6 +1741,8 @@ def _handle_parallel_execute(case_path: Path, module_dir: Path, args, workers: i
     try:
         results, _outputs = run_parallel(case_path, module_dir, n_workers, run_dir, worker_options,
                                          tasks=tasks, on_worker_done=_on_worker_done)
+        from rodski.core.secret_store import mask_value as _mask_secret_values
+        results = _mask_secret_values(results)
         writer.write_results(results)
     except Exception as e:  # noqa: BLE001
         if output_format == "json":

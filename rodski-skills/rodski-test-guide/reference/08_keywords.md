@@ -15,7 +15,7 @@
 | **get** | 三模式取值：model+DataID → 模型元素文本（推荐）；CSS 选择器 → UI 元素文本（低级补充）；变量名 → 命名变量读取 | 模型名（可选） | DataID 或 CSS 选择器 或 变量名 |
 | **screenshot** | 手动截图 | — | 文件路径 |
 | **upload_file** | 上传文件 | — | 文件路径 |
-| **launch** | 启动桌面应用（Desktop 模型）；Web 模型或 model 为空时只接受 http(s) URL，等同 navigate，见 [§13.2](#132-launch-关键字) | Desktop 模型名（`driver_type="windows\|macos"`）或空 | DataID（数据行含 `app_path` / `app_name`）或 http(s) URL |
+| **launch** | 启动桌面应用（Desktop 模型）或移动端 App（可先重启 / 清数据，v11.15.0，见 [§14.2.1](#1421-用-launch-启动--重启--清数据v11150)）；Web 模型或 model 为空时只接受 http(s) URL，等同 navigate，见 [§13.2](#132-launch-关键字) | Desktop / 移动端模型名或空 | DataID（桌面数据行含 `app_path` / `app_name`；移动端含 `app_package` / `bundle_id` / `bundle_name`，可选 `restart` / `clear_data`）或 http(s) URL |
 | **assert** | 图片 / 视频视觉断言，相似度低于阈值时步骤失败（v11.8.17 起） | — | `assert[type=image,reference=...,threshold=0.8]` |
 
 > **UI 元素取值推荐方式**：优先使用 `get ModelName DataID`（模型模式）或 `verify` + model + 数据表。`get #selector` 直接获取 UI 元素文本属于低级补充手段，不推荐在常规业务用例主链路中使用。

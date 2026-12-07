@@ -52,6 +52,7 @@ source: rodski/docs/TEST_CASE_WRITING_GUIDE.md
 - `native_assert_over_evaluate`：数量/存在/可见用 `{"$count": N}`/`{"$exists": true}`/`{"$visible": true}`，URL/标题用 `page` 定位类型，不用 `evaluate` 断言
 - `ui_atomic_in_data`：`click/hover/select` 是 `type` 数据字段值，不是关键字
 - `mobile_launch_restart`：移动端重启 / 清数据再启动用 `launch <移动端模型> <DataID>`（数据行 `app_package` / `restart` / `clear_data`，iOS 不支持清数据；RodSki ≥ 11.15.0）
+- `plaintext_password`：密码字段不写明文，用 `rodski secret encrypt` 生成 `ENC:v1:...` 放 globalvalue、数据表写 `GlobalValue.组.Password` 引用；执行机配 `RODSKI_SECRET_KEY`，`rodski secret check <module>` 自检（RodSki ≥ 11.15.0）
 
 ## 章节索引
 

@@ -224,6 +224,7 @@ def _lint_authoring(module_path: Path, case_dir: Path, case_files: List[Path],
     - INFO:    strict 模式 verify 的 _verify 行 BLANK 字段占比 > 50% → 建议 match_mode="subset"
     - ERROR:   数据行 sql 为 BLANK/NULL/NONE/空，且没有有效 query
     - ERROR:   用例 XML 解析失败（附 && / < 转义提示）
+    - WARNING: 密码类字段（password/passwd/pwd/密码）写了明文 → 建议 rodski secret encrypt（R-4）
     """
     import xml.etree.ElementTree as ET
 
@@ -338,6 +339,52 @@ def _lint_authoring(module_path: Path, case_dir: Path, case_files: List[Path],
                     f"[ERROR] 数据行 {table_name}.{data_id} 既没有有效的 sql 也没有 query"
                     f"（BLANK/NULL/NONE/空 视为未提供）；请填写 sql，或在 query 中填模型里 <query name> 的名称"
                 )
+
+    # v11.15.0 R-4（SREQ-012）：密码类字段明文
+    _lint_plaintext_passwords(module_path, tables, warnings)
+
+
+# v11.15.0 R-4（SREQ-012）：密码类字段写了明文
+_PASSWORD_NAME = re.compile(r"password|passwd|pwd|密码", re.IGNORECASE)
+_GLOBALVALUE_REF = re.compile(r"\bGlobalValue\.[A-Za-z0-9_]+\.[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _is_plaintext_secret(value) -> bool:
+    text = "" if value is None else str(value).strip()
+    if text.upper() in _SPECIAL_EMPTY:
+        return False
+    if text.startswith("ENC:v1:") or "${" in text or _GLOBALVALUE_REF.search(text):
+        return False
+    return True
+
+
+def _lint_plaintext_passwords(module_path: Path, tables, warnings: List[str]) -> None:
+    """R-4：globalvalue / 数据表中名字含 password/passwd/pwd/密码 的字段写了非空明文 → WARNING。
+
+    ENC:v1: 密文、${...} 变量、GlobalValue.x.y 引用、空值 / BLANK / NULL / NONE 不提示；不输出字段值本身。
+    """
+    import xml.etree.ElementTree as ET
+
+    hint = "建议改为密文（rodski secret encrypt），见 TEST_CASE_WRITING_GUIDE「密码用密文」"
+    gv = module_path / "data" / "globalvalue.xml"
+    if gv.is_file():
+        try:
+            root = ET.parse(gv).getroot()
+        except Exception:
+            root = None
+        if root is not None:
+            for group in root.iter("group"):
+                for var in group.iter("var"):
+                    name = var.get("name") or ""
+                    if _PASSWORD_NAME.search(name) and _is_plaintext_secret(var.get("value")):
+                        warnings.append(f"[WARNING] globalvalue.xml GlobalValue.{group.get('name')}.{name} "
+                                        f"是明文密码；{hint}")
+    for table_name in sorted(tables):
+        for data_id in sorted(tables[table_name]):
+            row = tables[table_name][data_id]
+            for field in sorted(k for k in row if not str(k).startswith("__")):
+                if _PASSWORD_NAME.search(str(field)) and _is_plaintext_secret(row[field]):
+                    warnings.append(f"[WARNING] 数据表 {table_name}.{data_id}.{field} 是明文密码；{hint}")
 
 
 def _extract_case_ids(xml_path: Path) -> List[str]:

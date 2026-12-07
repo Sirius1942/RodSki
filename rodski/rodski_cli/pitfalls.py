@@ -99,6 +99,13 @@ PITFALLS: List[Dict[str, Optional[str]]] = [
         "right": "移动端模型（driver_type=android|ios|harmony|mobile）+ launch <模型> <DataID>，数据行写 app_package（iOS bundle_id、鸿蒙 bundle_name），可选 app_activity、restart、clear_data（是/否）；iOS 不支持 clear_data",
         "lint": None,
     },
+    {
+        "id": "plaintext_password",
+        "title": "密码不要明文写进 globalvalue / 数据表，用 ENC:v1: 密文（v11.15.0，SREQ-012）",
+        "wrong": "globalvalue.xml 或数据表的 password / pwd / 密码 字段直接写明文；或把密码写进 run 脚本、用例 data 属性",
+        "right": "rodski secret encrypt 生成 ENC:v1:... 填进 globalvalue（数据表单元格写 GlobalValue.组.Password 引用，或直接填密文）；执行机配 RODSKI_SECRET_KEY；rodski secret check <module> 检查能否解密；日志 / 结果 / 报告里明文自动替换为 ***",
+        "lint": "WARNING",
+    },
 ]
 
 

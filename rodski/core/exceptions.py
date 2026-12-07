@@ -81,6 +81,11 @@ class InvalidConfigError(ConfigurationError):
     error_code = "SKI102"
 
 
+class SecretDecryptError(ConfigurationError):
+    """v11.15.0（SREQ-012 C-3）：ENC:v1: 密文缺密钥 / 解密失败。信息不含密文与明文。"""
+    error_code = "SKI103"
+
+
 # ── 解析错误 ──────────────────────────────────────────────────
 
 class ParseError(SKIError):
@@ -233,6 +238,7 @@ ERROR_CODE_MAP = {
     "SKI001": ConfigurationError,
     "SKI101": ConfigFileNotFoundError,
     "SKI102": InvalidConfigError,
+    "SKI103": SecretDecryptError,
     "SKI200": ParseError,
     "SKI201": CaseParseError,
     "SKI202": ModelParseError,

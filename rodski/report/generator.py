@@ -453,6 +453,11 @@ class ReportGenerator:
         """
         Path(output_dir).mkdir(parents=True, exist_ok=True)
         html = self._render_full_report(single_file=single_file)
+        try:
+            from rodski.core.secret_store import mask_text as _mask_secret_text
+        except ImportError:  # pragma: no cover
+            from core.secret_store import mask_text as _mask_secret_text
+        html = _mask_secret_text(html)  # SREQ-012 C-3：报告里不出现解密后的明文
         output_path = os.path.join(output_dir, "index.html")
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(html)

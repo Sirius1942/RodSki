@@ -49,6 +49,7 @@ from .runtime_context import RuntimeContext
 from . import auto_wait as _aw
 from .auto_wait import AutoWaitConfigError, Deadline, ElementWaitTimeoutError, LocatorsUnsupportedError
 from .gui_agent_bridge import GuiAgentError, is_gui_error
+from . import secret_store as _secret_store
 
 logger = logging.getLogger("rodski")
 
@@ -262,9 +263,10 @@ class HookResult:
 
 
 def _mask_passwords(value: Any) -> Any:
-    """日志输出用：把以 `.Password` 结尾的字符串（含嵌套 dict/list 中的）替换为 `***`。"""
+    """日志输出用：把以 `.Password` 结尾的字符串（含嵌套 dict/list 中的）替换为 `***`；
+    v11.15.0（SREQ-012 C-3）起，字符串中出现的已解密明文（按值登记的敏感值）也替换为 `***`。"""
     if isinstance(value, str):
-        return '***' if value.endswith('.Password') else value
+        return '***' if value.endswith('.Password') else _secret_store.mask_text(value)
     if isinstance(value, dict):
         return {k: _mask_passwords(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -4405,6 +4407,8 @@ class KeywordEngine:
             logger.warning(f"GlobalValue 中未找到连接配置: {conn_var}")
             return None
 
+        # v11.15.0 SREQ-012 C-3：连接配置里的 ENC:v1: 密文在建连时解密
+        config = {k: _secret_store.reveal(v, f"GlobalValue.{conn_var}.{k}") for k, v in config.items()}
         db_type = config.get('type', 'sqlite').lower()
         host = config.get('host', 'localhost')
         port = config.get('port', '')

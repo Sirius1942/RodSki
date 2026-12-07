@@ -8,6 +8,11 @@ try:
 except ImportError:
     from rodski.data.builtin_functions import call_function, is_nondeterministic
 
+try:
+    from rodski.core.secret_store import reveal as _reveal
+except ImportError:  # pragma: no cover
+    from core.secret_store import reveal as _reveal
+
 _FUNC_PATTERN = re.compile(r'\$\{(\w+)\(([^)]*)\)\}')
 _ESCAPE_PATTERN = re.compile(r'\$\$\{')
 
@@ -104,7 +109,8 @@ class DataResolver:
         text = self._resolve_vars(text)
         text = self._resolve_models(text)
         text = self._resolve_ski_refs(text)
-        return text
+        # v11.15.0 SREQ-012 C-3：整值是 ENC:v1: 密文时在使用处解密（缺密钥只让这一步失败）
+        return _reveal(text)
 
     def resolve_case_data(self, text: str) -> str:
         """解析 Case XML `data` 属性。
@@ -129,7 +135,8 @@ class DataResolver:
         text = self._resolve_vars(text)
         text = self._resolve_models(text)
         text = self._resolve_ski_refs(text)
-        return text
+        # v11.15.0 SREQ-012 C-3：整值是 ENC:v1: 密文时在使用处解密（缺密钥只让这一步失败）
+        return _reveal(text)
 
     def resolve_with_return(self, text: str) -> str:
         """解析数据引用 + Return 引用（数据表字段值使用）"""
@@ -140,7 +147,8 @@ class DataResolver:
         text = self._resolve_vars(text)
         text = self._resolve_models(text)
         text = self._resolve_ski_refs(text)
-        return text
+        # v11.15.0 SREQ-012 C-3：整值是 ENC:v1: 密文时在使用处解密（缺密钥只让这一步失败）
+        return _reveal(text)
 
     def _resolve_returns(self, text: str) -> str:
         """解析 ${Return[index]} 和 ${Return[index].field.subfield} 引用
@@ -258,10 +266,15 @@ class DataResolver:
         def replacer(match):
             table_name, data_id, field = match.group(1), match.group(2), match.group(3)
             if table_name == 'GlobalValue':
-                return self.global_vars.get(data_id, {}).get(field, match.group(0))
+                value = self.global_vars.get(data_id, {}).get(field)
+                if value is None:
+                    return match.group(0)
+                return str(_reveal(value, f"GlobalValue.{data_id}.{field}"))
             if self.data_manager:
                 value = self.data_manager.get_data(table_name, data_id).get(field)
-                return str(value) if value is not None else match.group(0)
+                if value is None:
+                    return match.group(0)
+                return str(_reveal(value, f"{table_name}.{data_id}.{field}"))
             return match.group(0)
         return re.sub(pattern, replacer, text)
 
