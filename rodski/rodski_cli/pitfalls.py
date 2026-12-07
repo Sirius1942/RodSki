@@ -92,6 +92,13 @@ PITFALLS: List[Dict[str, Optional[str]]] = [
         "right": "模型声明元素，数据表该字段填 click / hover / select【选项】 等，用 type 步骤批量执行",
         "lint": None,
     },
+    {
+        "id": "mobile_launch_restart",
+        "title": "移动端要重启 / 清数据再启动时用 launch（v11.15.0），不要用 adb 脚本或 wait 硬凑",
+        "wrong": "navigate app://... 后靠 run 脚本 adb shell pm clear / am force-stop；或以为移动端 launch 能用（v11.15.0 前是空操作，静默成功）",
+        "right": "移动端模型（driver_type=android|ios|harmony|mobile）+ launch <模型> <DataID>，数据行写 app_package（iOS bundle_id、鸿蒙 bundle_name），可选 app_activity、restart、clear_data（是/否）；iOS 不支持 clear_data",
+        "lint": None,
+    },
 ]
 
 

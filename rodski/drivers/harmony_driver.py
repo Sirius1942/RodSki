@@ -171,8 +171,31 @@ class HarmonyDriver(BaseDriver):
 
     # ── BaseDriver 生命周期 ─────────────────────────────────────────
 
-    def launch(self, **kwargs) -> None:
-        """驱动创建即已连接；应用由 navigate app://harmony/... 启动。"""
+    def launch(self, bundle_name: Optional[str] = None, ability_name: Optional[str] = None,
+               restart: bool = False, clear_data: bool = False, **kwargs) -> bool:
+        """启动鸿蒙应用（v11.15.0，与 Android launch 对齐）：``bundle_name`` 必填，``ability_name`` 可选。
+
+        ``restart`` 先停止应用再启动；``clear_data`` 先清除应用数据（hmdriver2 ``clear_app``）再启动。
+        失败抛 :class:`DriverError`。
+        """
+        bundle = (bundle_name or "").strip()
+        if not bundle:
+            raise DriverError("鸿蒙 launch 缺少 bundle_name（应用 bundleName，如 com.huawei.hmos.settings）")
+        if clear_data:
+            clear = getattr(self.d, "clear_app", None)
+            if not callable(clear):
+                raise DriverError("当前 hmdriver2 不支持清除应用数据（缺少 clear_app），请升级 rodski[harmony]")
+            try:
+                clear(bundle)
+            except Exception as e:
+                raise DriverError(f"清除鸿蒙应用数据失败: {bundle} (device={self.serial}): {self._brief(e)}") from e
+            logger.info(f"已清除鸿蒙应用数据: {bundle} (device={self.serial})")
+        elif restart:
+            self.stop_app(bundle)
+        if not self.start_app(bundle, ability_name):
+            raise DriverError(f"启动鸿蒙应用失败: {bundle}" + (f"/{ability_name}" if ability_name else "")
+                              + f" (device={self.serial})")
+        return True
 
     def close(self) -> None:
         if getattr(self, "d", None) is None:

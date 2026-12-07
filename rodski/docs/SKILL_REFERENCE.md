@@ -316,7 +316,7 @@ key 不存在会抛 `InvalidParameterError`。
 
 ### 2.1 launch - 启动应用
 
-**用途**: 启动桌面应用程序；在 Web 下也可打开 http(s) 页面
+**用途**: 启动桌面应用程序或移动端 App（可先重启 / 清数据，v11.15.0）；在 Web 下也可打开 http(s) 页面
 
 **启动桌面应用**：使用 `driver_type="windows"` 或 `"macos"` 的 Desktop 模型，`data` 写 DataID，数据行提供 `app_path` 或 `app_name` 字段。
 
@@ -344,6 +344,24 @@ key 不存在会抛 `InvalidParameterError`。
 ```
 
 - 接口模型不能用 `launch`（报错，改用 `send`）。
+
+**移动端（v11.15.0）**：模型 `driver_type` 为 `android` / `ios` / `harmony` / `mobile` 时，`data` 写 DataID，数据行提供应用标识，可选先重启或清数据：
+
+```xml
+<model name="SettingsApp" driver_type="android"/>
+<test_step action="launch" model="SettingsApp" data="A002"/>
+<!-- 数据行 A002：app_package=com.android.settings, app_activity=BLANK, restart=是, clear_data=否 -->
+```
+
+| 字段 | 说明 |
+|------|------|
+| `app_package` / `app_activity` | Android（包名必填；Activity 可选，`.Name` 相对包名，完整类名原样使用） |
+| `bundle_id` | iOS（必填） |
+| `bundle_name` / `ability_name` | 鸿蒙（bundleName 必填） |
+| `restart` | 是 = 先结束应用再启动 |
+| `clear_data` | 是 = 先清除应用数据再启动；iOS 不支持，置真报错 |
+
+启动失败、清数据失败、缺包名都会让步骤失败（v11.15.0 前移动端 `launch` 是空操作）。只需打开 App 时继续用 `navigate app://...`。
 
 ---
 
@@ -704,6 +722,7 @@ key 不存在会抛 `InvalidParameterError`。
 | 操作超时 / `SKI326 元素 X 在 AutoWait=Nms 内未找到` | 元素出现慢、定位器写错、元素被遮挡 | 先核对定位器与页面；确实慢时调大 `DefaultValue.AutoWait`（毫秒，不设置默认 10000，作用于所有查找测试对象的步骤），不要增加 wait 步骤 |
 | 验证失败 | 期望值不匹配 | 更新数据表中的期望值 |
 | `launch` 报参数错误 | Web 模型或 `model=""` 时写了应用名 / 非 http(s) 目标 | 打开页面写完整 URL；启动桌面应用改用 Desktop 模型 |
+| 移动端 `launch` 报「启动 App 失败 … Error type 3」 | Activity 名写错或未导出 | `app_activity` 改成已导出的入口（如 `.ui.SplashActivity`），或填 `BLANK` 只按包名启动 |
 
 ---
 

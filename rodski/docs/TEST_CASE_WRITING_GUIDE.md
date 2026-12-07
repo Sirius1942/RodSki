@@ -325,7 +325,7 @@ case/
 | `verify` | 批量验证（UI / 接口 / DB）；默认 `strict`（UI / DB 模型的 `_verify` 行须包含模型全部字段），`match_mode="subset"` 只比较写出的字段；接口模型只比较 `_verify` 行中写出且模型已声明的字段，`status` 恒按 HTTP 状态码比较（[§5.7.3](#573-strict--subset-与-blank)）；任一比较字段不一致即步骤失败 |
 | `wait` | 等待 |
 | `navigate` | 打开 URL |
-| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（模型 `driver_type="windows\|macos"`，数据行写 `app_path` / `app_name`）；Web 模型或 `model` 为空时只接受 http(s) URL，等同 `navigate`（[§13.2](#132-launch-关键字)） |
+| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（模型 `driver_type="windows\|macos"`，数据行写 `app_path` / `app_name`）；移动端模型（`android\|ios\|harmony\|mobile`）数据行写包名等，可选 `restart` / `clear_data`（v11.15.0，[§14.2.1](#1421-用-launch-启动--重启--清数据v11150)）；Web 模型或 `model` 为空时只接受 http(s) URL，等同 `navigate`（[§13.2](#132-launch-关键字)） |
 | `assert` | 图片 / 视频视觉断言：`data="assert[type=image\|video,reference=...,threshold=0.8]"`，相似度不足时步骤失败（[§8.1](#81-ui-操作关键字)）；值断言请用 `verify` |
 | `upload_file` | 上传文件 |
 | `clear` | 清空输入 |
@@ -1639,7 +1639,7 @@ INSERT INTO rs_field VALUES ('PayAPI', 'D001', 'txn_no', 'TXN${date(today, %Y%m%
 | **get** | 三模式取值：model+DataID → 模型元素文本（推荐）；CSS 选择器 → UI 元素文本（低级补充）；变量名 → 命名变量读取 | 模型名（可选） | DataID 或 CSS 选择器 或 变量名 |
 | **screenshot** | 手动截图 | — | 文件路径 |
 | **upload_file** | 上传文件 | — | 文件路径 |
-| **launch** | 启动桌面应用（Desktop 模型）；Web 模型或 model 为空时只接受 http(s) URL，等同 navigate，见 [§13.2](#132-launch-关键字) | Desktop 模型名（`driver_type="windows\|macos"`）或空 | DataID（数据行含 `app_path` / `app_name`）或 http(s) URL |
+| **launch** | 启动桌面应用（Desktop 模型）或移动端 App（可先重启 / 清数据，v11.15.0，见 [§14.2.1](#1421-用-launch-启动--重启--清数据v11150)）；Web 模型或 model 为空时只接受 http(s) URL，等同 navigate，见 [§13.2](#132-launch-关键字) | Desktop / 移动端模型名或空 | DataID（桌面数据行含 `app_path` / `app_name`；移动端含 `app_package` / `bundle_id` / `bundle_name`，可选 `restart` / `clear_data`）或 http(s) URL |
 | **assert** | 图片 / 视频视觉断言，相似度低于阈值时步骤失败（v11.8.17 起） | — | `assert[type=image,reference=...,threshold=0.8]` |
 
 > **UI 元素取值推荐方式**：优先使用 `get ModelName DataID`（模型模式）或 `verify` + model + 数据表。`get #selector` 直接获取 UI 元素文本属于低级补充手段，不推荐在常规业务用例主链路中使用。
@@ -2774,6 +2774,7 @@ export ANTHROPIC_API_KEY=your_api_key
 - 数据行既没有 `app_path` 也没有 `app_name` 时报参数错误。启动后框架固定等待约 1 秒。
 - **Web 模型或 `model` 为空时，`launch` 只接受完整的 `http://` / `https://` URL，等同于 `navigate`**；应用名（如 `notepad.exe`）、漏写协议、`ftp://` 等其他值都报参数错误（v11.8.26）。旧写法 `<test_step action="launch" model="" data="notepad.exe"/>` 已不可用。
 - 接口模型不支持 `launch`（报参数错误，请用 `send`）。
+- 移动端 `launch`（启动 / 重启 / 清数据）见 [§14.2.1](#1421-用-launch-启动--重启--清数据v11150)。
 
 ### 13.3 vision_bbox 坐标约定
 
@@ -2877,6 +2878,41 @@ export ANTHROPIC_API_KEY=your_api_key
 ```xml
 <test_step action="navigate" model="" data="GlobalValue.Mobile.AppTarget"/>
 ```
+
+#### 14.2.1 用 launch 启动 / 重启 / 清数据（v11.15.0）
+
+需要**先重启 App** 或**先清空 App 数据**再启动，或者希望包名写在数据表里时，用 `launch` + 移动端模型：
+
+```xml
+<!-- model.xml：只用于启动的移动端模型，不需要元素 -->
+<model name="SettingsApp" driver_type="android"/>
+<model name="PrefsApp" driver_type="ios"/>
+<model name="HmApp" driver_type="harmony"/>
+```
+
+| 数据表 | DataID | app_package | app_activity | restart | clear_data | 说明 |
+|--------|--------|-------------|--------------|---------|------------|------|
+| `SettingsApp` | `A001` | `com.android.settings` | `BLANK` | `否` | `否` | 只启动（已在运行则切到前台） |
+| `SettingsApp` | `A002` | `com.android.settings` | `BLANK` | `是` | `否` | 先结束进程再启动（冷启动） |
+| `SettingsApp` | `A003` | `com.example.app` | `.ui.SplashActivity` | `否` | `是` | 先清除应用数据再启动（回到首次安装状态） |
+
+```xml
+<test_step action="launch" model="SettingsApp" data="A002"/>
+```
+
+字段说明（同一张表所有行字段必须一致，不用的填 `BLANK`）：
+
+| 平台（模型 `driver_type`） | 必填 | 可选 |
+|------|------|------|
+| `android` | `app_package` | `app_activity`：`.Name` = 相对包名；`com.x.ui.Name` = 完整类名原样使用；留空 = 按包名启动默认入口 |
+| `ios` | `bundle_id` | — |
+| `harmony` | `bundle_name` | `ability_name`（留空 = 主 Ability） |
+| `mobile` | 按 `Mobile.Platform` 取上面对应平台的字段 | |
+
+- `restart` / `clear_data` 可省略（= 否）。真值：`true` / `是` / `1` / `yes`；假值：`false` / `否` / `0` / `no` / 空 / `BLANK`；写其他值报参数错误。
+- `clear_data` 会清掉该 App 的**全部本地数据**（登录态、缓存、设置），只对被测 App 使用；清数据本身会结束进程，同时写 `restart` 也只启动一次。
+- **iOS 不支持 `clear_data`**（XCUITest 没有清数据接口），置为真直接报错；需要干净状态请在 GlobalValue 配 `fullReset` 或重装 App。
+- 包名不存在、Activity 写错或未导出（`exported=false`）时步骤失败，错误里带 `am start` 的原文。不确定 Activity 时 `app_activity` 填 `BLANK`，只按包名启动。
 
 ### 14.3 Mobile GlobalValue 配置
 
@@ -3597,7 +3633,7 @@ rodski business debug     <module> --id login_flow --flow F_LOGIN_SUCCESS \
 | 关键字 | 用途 |
 |--------|------|
 | `navigate` | 导航到 URL（无浏览器时自动创建） |
-| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（数据行写 `app_path` / `app_name`）；Web 模型或 model 为空时只接受 http(s) URL，等同 `navigate` |
+| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（数据行写 `app_path` / `app_name`）；移动端模型数据行写 `app_package` / `bundle_id` / `bundle_name`，可选 `restart` / `clear_data`（v11.15.0）；Web 模型或 model 为空时只接受 http(s) URL，等同 `navigate` |
 | `close` | 关闭浏览器 |
 | `type` | UI 批量输入（PC/移动端统一） |
 | `verify` | 批量验证（UI + 接口 + DB）；UI 模型自动重试到期望值，支持 `$count` / `$exists` / `$visible` 等原生断言（v11.6.0） |

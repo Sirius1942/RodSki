@@ -76,7 +76,7 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 | 关键字 | 适用场景 | 参数格式 | 行为 |
 |--------|---------|---------|------|
 | **navigate** | Web / Mobile | URL 地址或 App URI | 如果当前没有浏览器实例 → 自动通过 `driver_factory` 创建；如果已有浏览器实例 → 复用现有实例，导航到目标 URL。Mobile 场景下支持 App URI 格式启动原生 App |
-| **launch** | Desktop (Windows/macOS) | 应用路径或应用名 | 如果应用未运行 → 启动应用；如果应用已运行 → 切换到该应用窗口 |
+| **launch** | Desktop (Windows/macOS) / Mobile（v11.15.0） | DataID（数据行给应用路径 / 包名等） | 如果应用未运行 → 启动应用；如果应用已运行 → 切换到该应用窗口。移动端可按数据行要求先重启 / 清数据再启动 |
 
 **Mobile App URI 格式（v7.0.0）**：
 - `app://android/{package}/{activity}` — 启动 Android App 指定 Activity
@@ -88,7 +88,8 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 **约束**：
 - `navigate` 替代了 `open`（已废弃）
 - `navigate` 与 `launch` 是场景化的一对关键字，但在 `SUPPORTED` 中**各占一项**，17 个关键字的计数把二者分开计算（§5）
-- 桌面端不使用 `navigate`；Web / Mobile 不使用 `launch` 启动应用，避免语义混淆
+- 桌面端不使用 `navigate`；Web 不使用 `launch` 启动应用，避免语义混淆
+- 移动端两种都可以：只需打开 App 用 `navigate app://...`；需要**重启**或**清数据**、或希望包名 / Activity 写在数据表里时用 `launch`（v11.15.0，GitLab rodski#1）
 
 **`launch` 的平台范围（v11.8.26 起，已核实 `keyword_engine.py` `_kw_launch`、`playwright_driver.py` `launch`）**：
 
@@ -97,7 +98,7 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 | Web 模型或 `model=""` | `data` 以 `http://` / `https://` 开头时等同 `navigate`（不推荐，应直接用 `navigate`）；应用名、其他协议、漏写协议一律报参数错误（SKI312），不得静默成功 |
 | 桌面模型（`driver_type="windows"` / `"macos"`） | `data` 是 DataID，从该模型数据行的 `app_path` / `app_name` 字段读取目标；两者都缺报 SKI312 |
 | 接口模型 | 报 SKI312，提示改用 `send` |
-| 移动端模型（`android` / `ios` / `mobile`） | 不得使用；移动端用 `navigate app://...`。**当前实现缺陷**：`AppiumDriver.launch` 是空操作，步骤会被判为成功（待修复） |
+| 移动端模型（`android` / `ios` / `harmony` / `mobile`，v11.15.0） | `data` 是 DataID，从该模型数据行读取：android `app_package`（必填）/ `app_activity`（可选，`.Name` 相对包名、`com.x.ui.Name` 完整类名原样使用、留空 = 按包名启动默认入口）；ios `bundle_id`（必填）；harmony `bundle_name`（必填）/ `ability_name`。可选 `restart`、`clear_data`（真值 `true`/`是`/`1`/`yes`，假值 `false`/`否`/`0`/`no`/空/`BLANK`，其他值报 SKI312）。`restart`=先结束应用再启动；`clear_data`=清除应用数据（Android 先 Appium `mobile: clearApp`、失败再 `adb pm clear`；鸿蒙 `clear_app`）后启动，清数据本身会结束应用。**iOS 不支持 `clear_data`**，置真即报错（提示改用 `fullReset` 或重装）。缺必填字段、启动失败、清数据失败都报错（SKI302 / SKI312），不得静默成功（v11.15.0 前 `AppiumDriver.launch` 是空操作） |
 
 ### 1.4 run = 脚本调用能力
 
@@ -3028,6 +3029,7 @@ GitLab CI / GitHub Actions 的完整接入示例见 `TEST_CASE_WRITING_GUIDE.md`
 - [ ] 接口 verify 只比较 `_verify` 行中写出且模型已声明的字段 + `status`，`_` 控制元素不比较；任何 verify 比较字段数为 0 即失败（§4.7.4）
 - [ ] 控制值按 §4.1 分关键字处理：`type` 空串跳过不清空、`NONE` 在 verify 中一律跳过
 - [ ] Web `launch` 只接受 http(s)，其他目标报 SKI312，不得静默成功（§1.3）
+- [ ] 移动端 `launch` 按数据行包名 / bundleId 启动，`restart` / `clear_data` 生效，iOS 清数据报错，启动失败报错不得静默成功（§1.3）
 - [ ] 图片 / 视频 `assert` 相似度不足抛 SKI331，步骤失败（§1.6）
 - [ ] `key_press【】` 先聚焦字段对应元素再按键（§1.2）
 - [ ] `wait_for_response` 只等待调用之后到达的响应，仅真正超时才报超时（§1.4）
