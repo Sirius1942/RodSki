@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from collections import Counter
 
 from .xml_schema_validator import RodskiXmlValidator
+from . import secret_store as _secret_store
 
 logger = logging.getLogger("rodski")
 
@@ -428,6 +429,12 @@ class ResultWriter:
         # minidom.toprettyxml 不转义属性里的换行 / 制表符，读回时会被 XML 解析器规范成空格，
         # 多行错误信息（如 run 脚本的 stdout / stderr）就挤成一行。先换成占位符，排版后再写成字符引用。
         for elem in root.iter():
+            # SREQ-012 C-3：解密得到的明文（按值登记）不落盘
+            if _secret_store.sensitive_values():
+                elem.text = _secret_store.mask_text(elem.text)
+                elem.tail = _secret_store.mask_text(elem.tail)
+                for key, value in list(elem.attrib.items()):
+                    elem.set(key, _secret_store.mask_text(value))
             for key, value in elem.attrib.items():
                 if '\n' in value or '\r' in value or '\t' in value:
                     elem.set(key, value.replace('\r\n', '\n').replace('\r', '\n')
@@ -435,7 +442,7 @@ class ResultWriter:
         xml_str = minidom.parseString(ET.tostring(root, encoding='unicode')).toprettyxml(indent="  ")
         lines = [line for line in xml_str.split('\n') if line.strip()]
         xml_str = '\n'.join(lines).replace(_ATTR_NEWLINE, '&#10;').replace(_ATTR_TAB, '&#9;')
-        result_file.write_text(xml_str, encoding='utf-8')
+        result_file.write_text(_secret_store.mask_text(xml_str), encoding='utf-8')
 
         logger.info(
             f"结果已写入 {self.current_run_dir.name}/result.xml: "
@@ -457,6 +464,7 @@ def write_execution_summary(result_dir: Path, case_id: str, steps: list, context
         "steps": steps,
         "context_snapshot": {"named": context_named},
     }
+    summary = _secret_store.mask_value(json.loads(json.dumps(summary, ensure_ascii=False, default=str)))
     out_path = Path(result_dir) / "execution_summary.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, 'w', encoding='utf-8') as f:

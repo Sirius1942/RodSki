@@ -46,6 +46,7 @@
 - 数据行既没有 `app_path` 也没有 `app_name` 时报参数错误。启动后框架固定等待约 1 秒。
 - **Web 模型或 `model` 为空时，`launch` 只接受完整的 `http://` / `https://` URL，等同于 `navigate`**；应用名（如 `notepad.exe`）、漏写协议、`ftp://` 等其他值都报参数错误（v11.8.26）。旧写法 `<test_step action="launch" model="" data="notepad.exe"/>` 已不可用。
 - 接口模型不支持 `launch`（报参数错误，请用 `send`）。
+- 移动端 `launch`（启动 / 重启 / 清数据）见 [§14.2.1](#1421-用-launch-启动--重启--清数据v11150)。
 
 ### 13.3 vision_bbox 坐标约定
 

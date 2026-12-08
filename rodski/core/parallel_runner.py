@@ -289,7 +289,13 @@ def merge_suite_results(
 
 def _to_plain(results: Any) -> Any:
     """把结果转成纯 JSON 数据（跨进程安全；result.xml 本就把每个值写成字符串）。"""
-    return json.loads(json.dumps(results, ensure_ascii=False, default=str))
+    plain = json.loads(json.dumps(results, ensure_ascii=False, default=str))
+    # SREQ-012：明文登记表是进程内的，worker 里解密的值必须在 worker 内脱敏后再回传主进程
+    try:
+        from .secret_store import mask_value
+    except ImportError:  # pragma: no cover
+        from core.secret_store import mask_value  # type: ignore
+    return mask_value(plain)
 
 
 # --------------------------------------------------------------------------- worker

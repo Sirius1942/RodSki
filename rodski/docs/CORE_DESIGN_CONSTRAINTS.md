@@ -1,7 +1,7 @@
 # RodSki 核心设计约束
 
-**版本**: v11.14.0
-**日期**: 2026-11-20
+**版本**: v11.15.0
+**日期**: 2026-12-07
 
 本文档记录 RodSki 框架的核心设计决策与约束规则，所有后续开发必须遵循。
 
@@ -13,6 +13,7 @@
 
 | 版本 | 日期 | 主要变更 |
 |------|------|---------|
+| v11.15.0 | 2026-12-07 | 移动端 `launch` 实现（GitLab rodski#1，§1.3）：android / ios / harmony / mobile 模型按数据行 `app_package`（iOS `bundle_id`、鸿蒙 `bundle_name`）启动，可选 `app_activity` / `restart` / `clear_data`，iOS 不支持清数据并明确报错，不再静默成功；XSD 报错先给「文件:行号、元素路径、非法值」再给中文原因（rodski#2）；data.sqlite 表列不一致与 `type` 批量输入缺字段报错带模型名 / 元素名 / 列名与修复建议（rodski#3）；密文与脱敏（SREQ-012 / SSPEC-012 C-1～C-3，§4.8 新增）：`ENC:v1:<Fernet token>`、密钥 `RODSKI_SECRET_KEY` → `RODSKI_SECRET_KEY_FILE` → `~/.rodski/secret.key`、使用时解密（SKI103）、明文在日志 / 结果 / 报告中替换为 `***`；`rodski secret gen-key|encrypt|check`；lint R-4 明文密码 WARNING；新增依赖 `cryptography>=41` |
 | v11.14.0 | 2026-12-03 | 鸿蒙 HarmonyOS NEXT 适配（REQ-019 / SREQ-010 / SSPEC-010；17 个关键字、`result.xsd` 不变）：`driver_type` / `Mobile.Platform` / `location@platform` / `--platform` / `gui_agent.platform` 新增 `harmony`，不认识的平台名报「不支持的平台」，不再退回 android（§11.1）；`app://harmony/{bundleName}[/{abilityName}]`（§1.3）；`model.xsd` 新增定位类型 `desc` / `description` / `type`（鸿蒙专用，§2.5.1）；HarmonyDriver（hmdriver2，可选依赖 `rodski[harmony]`）；设备号为 hdc 连接键，只有一台在线时自动选用；gui_step 后鸿蒙连接失效自动重连一次 |
 | v11.13.0 | 2026-11-20 | GUI Agent 集成（REQ-018 / SSPEC-001-D，§25 新增；17 个关键字不变）：`case.xsd` 新增 `<description format="markdown">` 与 `<gui_step title timeout>`，只有描述的用例整条交 gui-agent 执行，`rodski run --by-description` 强制按描述执行；`model.xsd` `driver_type` 新增 `gui_agent`，未知 `driver_type` 加载即报错；感知后端 `gui_agent`（entry point，只在显式指定时使用）；多定位器 E-7 两层兜底（§2.5.4）；`result.xsd` 新增 `judged_by` / `ai_cause` / `agent_trace`；ERROR 计入退出码 1；截图外发须 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`；能力 `gui-<os>`；`rodski[gui-agent]` 可选依赖 |
 | v11.9.0 | 2026-10-19 | 计划级数据驱动（§7.8 新增，不新增关键字，`case.xsd` 不变）：`plan.xsd` `<case data_driven="表名">`；`data.sqlite` 新增 `table_kind='driver'` 数据驱动表（计划 / 用例 / 步骤对应关系表，只存 DataID）；用例保留基础 DataID，按 `表名.基础DataID` 列替换；实例 `用例ID[DataID]` 隔离；`--data-id` / `--exclude-data-id` 实例过滤可与 `@plan_id` 同用 |
@@ -76,7 +77,7 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 | 关键字 | 适用场景 | 参数格式 | 行为 |
 |--------|---------|---------|------|
 | **navigate** | Web / Mobile | URL 地址或 App URI | 如果当前没有浏览器实例 → 自动通过 `driver_factory` 创建；如果已有浏览器实例 → 复用现有实例，导航到目标 URL。Mobile 场景下支持 App URI 格式启动原生 App |
-| **launch** | Desktop (Windows/macOS) | 应用路径或应用名 | 如果应用未运行 → 启动应用；如果应用已运行 → 切换到该应用窗口 |
+| **launch** | Desktop (Windows/macOS) / Mobile（v11.15.0） | DataID（数据行给应用路径 / 包名等） | 如果应用未运行 → 启动应用；如果应用已运行 → 切换到该应用窗口。移动端可按数据行要求先重启 / 清数据再启动 |
 
 **Mobile App URI 格式（v7.0.0）**：
 - `app://android/{package}/{activity}` — 启动 Android App 指定 Activity
@@ -88,7 +89,8 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 **约束**：
 - `navigate` 替代了 `open`（已废弃）
 - `navigate` 与 `launch` 是场景化的一对关键字，但在 `SUPPORTED` 中**各占一项**，17 个关键字的计数把二者分开计算（§5）
-- 桌面端不使用 `navigate`；Web / Mobile 不使用 `launch` 启动应用，避免语义混淆
+- 桌面端不使用 `navigate`；Web 不使用 `launch` 启动应用，避免语义混淆
+- 移动端两种都可以：只需打开 App 用 `navigate app://...`；需要**重启**或**清数据**、或希望包名 / Activity 写在数据表里时用 `launch`（v11.15.0，GitLab rodski#1）
 
 **`launch` 的平台范围（v11.8.26 起，已核实 `keyword_engine.py` `_kw_launch`、`playwright_driver.py` `launch`）**：
 
@@ -97,7 +99,7 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 | Web 模型或 `model=""` | `data` 以 `http://` / `https://` 开头时等同 `navigate`（不推荐，应直接用 `navigate`）；应用名、其他协议、漏写协议一律报参数错误（SKI312），不得静默成功 |
 | 桌面模型（`driver_type="windows"` / `"macos"`） | `data` 是 DataID，从该模型数据行的 `app_path` / `app_name` 字段读取目标；两者都缺报 SKI312 |
 | 接口模型 | 报 SKI312，提示改用 `send` |
-| 移动端模型（`android` / `ios` / `mobile`） | 不得使用；移动端用 `navigate app://...`。**当前实现缺陷**：`AppiumDriver.launch` 是空操作，步骤会被判为成功（待修复） |
+| 移动端模型（`android` / `ios` / `harmony` / `mobile`，v11.15.0） | `data` 是 DataID，从该模型数据行读取：android `app_package`（必填）/ `app_activity`（可选，`.Name` 相对包名、`com.x.ui.Name` 完整类名原样使用、留空 = 按包名启动默认入口）；ios `bundle_id`（必填）；harmony `bundle_name`（必填）/ `ability_name`。可选 `restart`、`clear_data`（真值 `true`/`是`/`1`/`yes`，假值 `false`/`否`/`0`/`no`/空/`BLANK`，其他值报 SKI312）。`restart`=先结束应用再启动；`clear_data`=清除应用数据（Android 先 Appium `mobile: clearApp`、失败再 `adb pm clear`；鸿蒙 `clear_app`）后启动，清数据本身会结束应用。**iOS 不支持 `clear_data`**，置真即报错（提示改用 `fullReset` 或重装）。缺必填字段、启动失败、清数据失败都报错（SKI302 / SKI312），不得静默成功（v11.15.0 前 `AppiumDriver.launch` 是空操作） |
 
 ### 1.4 run = 脚本调用能力
 
@@ -1145,6 +1147,25 @@ Login_verify 表（子集模式）的 V001 行只声明关心的字段：
 7. **比较字段数为 0 即失败**（v11.8.14） — 任何模型类别、任何 `match_mode` 下，最终参与比较的字段数为 0（例如接口 `_verify` 行只剩 `_` 控制元素、或全部字段被 BLANK / NONE 跳过）时，抛 `AssertionFailedError`（SKI331）「verify 失败: 比较字段数为 0，不允许空校验通过」，不允许空校验通过（`keyword_engine.py` `_batch_verify` / `_batch_verify_db`）
 8. **DB 模型由 `_verify` 行驱动**（已核实 `_batch_verify_db`） — DB 模型的 verify 在 `match_mode` 判断之前进入 DB 分支，**忽略 `match_mode`**：只比较 `_verify` 行中写出的字段（`__` 前缀除外，BLANK / NONE 跳过）。实际值取 `${Return[-1]}`：为 list 时只取第一行；为 `None` 或空 list 时直接失败（SKI331「查询结果为空」）；结果中缺少期望字段时失败（SKI331）。查询结果超过 1000 行被截断为字典（§24），此时按字段比较会失败
 
+### 4.8 密文（`ENC:v1:`）与输出脱敏（v11.15.0，SREQ-012 / SSPEC-012）
+
+| 项 | 约束 |
+|----|------|
+| 格式（C-1） | **整个值**以 `ENC:v1:` 开头，后接 Fernet token（`cryptography` 库）。只认整值前缀；值中间出现 `ENC:v1:` 不算密文 |
+| 生成 | `rodski secret gen-key` 生成密钥；`rodski secret encrypt` 从 stdin（管道）或交互输入（不回显、输两次）读明文，输出密文 |
+| 密钥（C-2） | 依次取：① 环境变量 `RODSKI_SECRET_KEY`（逗号分隔多把：第一把加密，全部可解密，MultiFernet 轮换）② `RODSKI_SECRET_KEY_FILE` 指向的文件（逗号或换行分隔）③ `~/.rodski/secret.key`；取到第一个来源即停 |
+| 解密范围（C-3） | `GlobalValue.组.变量` 引用解析出的值、数据表单元格引用 GlobalValue / 其他表解析出的值、直接写在数据表单元格里的密文、DB 连接配置（globalvalue 中的连接组）各字段 |
+| 解密时机 | **用到该值的步骤**才解密；缺密钥或解密失败抛 `SecretDecryptError`（SKI103），信息为中文、不含密文与明文，只让该步骤失败；加载 globalvalue / 数据表阶段不解密、不整体失败 |
+| 脱敏 | 解密得到的明文按值登记为敏感值（同时登记 HTML / JSON 转义形式），日志（LogRecord 生成时）、`result.xml`、`execution_summary.json`、HTML 报告、`--output` / `--format json` 结果、返回值历史、并行 worker 回传结果中一律替换为 `***`；**长度 < 4 的明文不做按值替换**（避免把数字、短词整体抹掉） |
+| 自检 | `rodski secret check <module>` 用当前密钥逐个试解 globalvalue.xml 与 data.sqlite 中的密文，只输出位置与 OK / 失败，有失败时退出码 1 |
+| lint R-4 | globalvalue 变量名 / 数据表字段名含 `password` / `passwd` / `pwd` / `密码`（不区分大小写），值非空、非 `BLANK/NULL/NONE`、不是 `${...}`、不含 `GlobalValue.x.y` 引用、不是 `ENC:v1:` 密文 → WARNING「建议改为密文（rodski secret encrypt）」 |
+
+约束：
+
+- 密钥不得写进用例仓库；执行机（含工厂执行器）通过环境变量或密钥文件注入。
+- 截图、录屏是像素内容，不做脱敏；`run` 脚本收到的 `GlobalValue` 仍是密文，脚本自行解密时须自负脱敏。
+- 旧的「以 `.Password` 结尾的引用名替换为 `***`」规则保留。
+
 ---
 
 ## 5. 当前关键字清单（17 个）
@@ -1472,6 +1493,8 @@ DDL 以 `rodski/core/sqlite_schema.py` 为准。
 | `URL` | URL | — | 框架不自动拼接到 `navigate`，只供 `GlobalValue.DefaultValue.URL` 引用；`kind=load` 压测计划未写 `<host>` 时作为默认 host（缺省 `http://localhost`，`load/locust_engine.py`） |
 
 `globalvalue.xsd` 注释中提到的 `DefaultValue.BrowserType` / `Headless` **框架不读取**；浏览器类型与无头模式只由 CLI `--browser chromium|firefox|webkit`（默认 chromium）与 `--headless` 决定。
+
+`var.value` 可写 `ENC:v1:` 密文（v11.15.0，§4.8），在使用处解密。
 
 约束：
 
@@ -3028,6 +3051,7 @@ GitLab CI / GitHub Actions 的完整接入示例见 `TEST_CASE_WRITING_GUIDE.md`
 - [ ] 接口 verify 只比较 `_verify` 行中写出且模型已声明的字段 + `status`，`_` 控制元素不比较；任何 verify 比较字段数为 0 即失败（§4.7.4）
 - [ ] 控制值按 §4.1 分关键字处理：`type` 空串跳过不清空、`NONE` 在 verify 中一律跳过
 - [ ] Web `launch` 只接受 http(s)，其他目标报 SKI312，不得静默成功（§1.3）
+- [ ] 移动端 `launch` 按数据行包名 / bundleId 启动，`restart` / `clear_data` 生效，iOS 清数据报错，启动失败报错不得静默成功（§1.3）
 - [ ] 图片 / 视频 `assert` 相似度不足抛 SKI331，步骤失败（§1.6）
 - [ ] `key_press【】` 先聚焦字段对应元素再按键（§1.2）
 - [ ] `wait_for_response` 只等待调用之后到达的响应，仅真正超时才报超时（§1.4）
@@ -3268,6 +3292,7 @@ kind=load 与 kind=suite 是完全独立的执行路径：
 | SKI001 | `ConfigurationError` | 配置错误 | |
 | SKI101 | `ConfigFileNotFoundError` | 配置文件不存在 | |
 | SKI102 | `InvalidConfigError` | 配置无效 | |
+| SKI103 | `SecretDecryptError` | `ENC:v1:` 密文缺密钥 / 解密失败 / 密钥格式错误（v11.15.0，§4.8） | 继承 `ConfigurationError`；信息不含密文 |
 | SKI200 | `ParseError` / `XmlSyntaxError` | 解析错误 / XML 语法错误 | 两个类共用 SKI200 |
 | SKI201 | `CaseParseError` | 用例解析错误 | |
 | SKI202 | `ModelParseError` | 模型解析错误（含同名模型 / 元素、priority 混用） | |

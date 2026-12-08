@@ -155,7 +155,7 @@
 | `verify` | 批量验证（UI / 接口 / DB）；默认 `strict`（UI / DB 模型的 `_verify` 行须包含模型全部字段），`match_mode="subset"` 只比较写出的字段；接口模型只比较 `_verify` 行中写出且模型已声明的字段，`status` 恒按 HTTP 状态码比较（[§5.7.3](#573-strict--subset-与-blank)）；任一比较字段不一致即步骤失败 |
 | `wait` | 等待 |
 | `navigate` | 打开 URL |
-| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（模型 `driver_type="windows\|macos"`，数据行写 `app_path` / `app_name`）；Web 模型或 `model` 为空时只接受 http(s) URL，等同 `navigate`（[§13.2](#132-launch-关键字)） |
+| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（模型 `driver_type="windows\|macos"`，数据行写 `app_path` / `app_name`）；移动端模型（`android\|ios\|harmony\|mobile`）数据行写包名等，可选 `restart` / `clear_data`（v11.15.0，[§14.2.1](#1421-用-launch-启动--重启--清数据v11150)）；Web 模型或 `model` 为空时只接受 http(s) URL，等同 `navigate`（[§13.2](#132-launch-关键字)） |
 | `assert` | 图片 / 视频视觉断言：`data="assert[type=image\|video,reference=...,threshold=0.8]"`，相似度不足时步骤失败（[§8.1](#81-ui-操作关键字)）；值断言请用 `verify` |
 | `upload_file` | 上传文件 |
 | `clear` | 清空输入 |

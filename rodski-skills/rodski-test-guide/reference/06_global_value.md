@@ -23,7 +23,7 @@
 |----|----------|------|
 | 某条用例的输入数据、期望值 | `data.sqlite` 的数据表 / `_verify` 表 | 用例数据要跟用例一起维护、按 DataID 引用（[§5](#5-数据表--测试数据编写)） |
 | 运行时产生的值（订单号、token、接口返回字段） | `set` / `get` 命名变量、`${Return[-N]}`、模型 `auto_capture` | 每次运行都不同，写死在全局变量里会过期 |
-| 生产环境或个人的真实密码、密钥 | 不要写进任何被提交的文件；使用测试环境专用账号 | 避免把敏感信息提交进仓库（CORE §16.2）。框架目前不支持从环境变量读取 globalvalue，测试账号的密码如需放在 globalvalue，应只用于测试环境 |
+| 生产环境或个人的真实密码、密钥 | 不要写进任何被提交的文件；使用测试环境专用账号 | 避免把敏感信息提交进仓库（CORE §16.2）。测试账号的密码需要放进 globalvalue 时写 `ENC:v1:` 密文（v11.15.0，见 [§6.6](#66-密码用密文v11150)） |
 | 只有一两条用例用到的常量 | 这些用例自己的数据行 | 全局变量越少越好找，不要把它当"公共常量池" |
 
 **换环境只改 globalvalue**：用例、模型、数据表里凡是涉及环境的值都用 `GlobalValue.组名.变量名` 引用，切换 beta / ci / prod 时只替换 `globalvalue.xml`，其余文件不动（`rodski-skill--switch-rodski-env` 就是按这个约定工作的）。
@@ -225,5 +225,50 @@ DB 关键字最终仍通过 `globalvalue.xml` 中的组读取数据库连接参�
 | sqlite_db | password | 密码 |
 
 因此，Case XML 中 DB 关键字的 `model` 属性**不再**填写连接组名，而是填写数据库模型名。
+
+`password` 可以写 `ENC:v1:` 密文（v11.15.0，§6.6），建连时解密。
+
+### 6.6 密码用密文（v11.15.0）
+
+登录密码、数据库密码等不要明文写进 `globalvalue.xml` 或数据表，改写成 `ENC:v1:` 密文（契约见 CORE §4.8）。
+
+**1. 准备密钥**（每个执行环境一次；密钥不要提交进仓库）
+
+```bash
+rodski secret gen-key                      # 输出一把 44 位密钥
+export RODSKI_SECRET_KEY='<上一步的密钥>'   # 或保存到 ~/.rodski/secret.key（权限 600），或用 RODSKI_SECRET_KEY_FILE 指向密钥文件
+```
+
+读取顺序：`RODSKI_SECRET_KEY` → `RODSKI_SECRET_KEY_FILE` → `~/.rodski/secret.key`。轮换密钥时写成 `新密钥,旧密钥`：新密钥加密，新旧都能解密。
+
+**2. 加密并写入 globalvalue**
+
+```bash
+rodski secret encrypt                      # 终端下交互输入（不回显、输两次）
+printf '%s' "$PW" | rodski secret encrypt  # 或从管道读入
+```
+
+```xml
+<group name="Account">
+  <var name="Admin" value="qa_admin"/>
+  <var name="Password" value="ENC:v1:gAAAAABn...（整段密文）"/>
+</group>
+```
+
+**3. 在数据表里引用**（推荐引用 GlobalValue，也可以直接把密文填进单元格）
+
+| DataID | username | password |
+|--------|----------|----------|
+| L001 | GlobalValue.Account.Admin | GlobalValue.Account.Password |
+
+**4. 运行前自检**：`rodski secret check <module>` 用当前密钥逐个试解模块里的密文，只输出位置和 OK / 失败，不输出明文。
+
+规则：
+
+- 只有**整个值**以 `ENC:v1:` 开头才算密文。
+- 用到该值的步骤才解密：缺密钥或密钥不对时，只有该步骤失败（SKI103，中文说明，不含密文），其他步骤照常执行。
+- 解密后的明文在日志、`result.xml`、`execution_summary.json`、HTML 报告、`--output` / `--format json` 结果中一律显示为 `***`（4 个字符以下的短值不做替换）；截图、录屏不做处理。
+- `run` 脚本拿到的 `GlobalValue` 仍是密文。
+- `rodski case lint` 对名字含 `password` / `passwd` / `pwd` / `密码` 的变量或字段写明文时给出 WARNING：「建议改为密文（rodski secret encrypt）」。
 
 ---

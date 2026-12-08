@@ -165,7 +165,8 @@ def run_compliance_checks(
         try:
             DataSchemaValidator.check_sqlite_schema(loaded_tables, loaded_schemas)
         except Exception as e:  # noqa: BLE001
-            report.add_failure("data_schema_consistency", str(e))
+            report.add_failure("data_schema_consistency",
+                               f"data.sqlite 数据行与表列定义不一致（表名即模型名）: {getattr(e, 'message', e)}")
 
     # 4. 接口/DB _verify 表 Return[-1] 自引用扫描
     if model_load_error is not None:

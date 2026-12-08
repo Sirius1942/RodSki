@@ -1,6 +1,43 @@
 # Changelog
 
 
+## [11.15.0] - 未发布
+
+### Added：移动端 `launch`（GitLab rodski#1）
+
+- `AppiumDriver.launch` 此前是空实现（静默成功）。现在 android / ios / harmony / mobile 模型的 `launch <模型> <DataID>` 按数据行启动应用：
+  Android `app_package`（必填）+ 可选 `app_activity`（`.Main` / 完整类名 / 留空只按包名启动）；iOS `bundle_id`；鸿蒙 `bundle_name` + 可选 `ability_name`。
+- 可选 `restart`（先结束再启动）、`clear_data`（Android `mobile: clearApp`，不支持时回落 `pm clear`；鸿蒙 `clear_app`）。iOS 不支持清数据，明确报错。取值 是/否/true/false/1/0，空 / BLANK / NONE 视为否。
+- 启动 / 清数据失败抛 `DriverError`（SKI302），信息带 `am start` 原文与修复建议，不再静默成功。
+
+### Changed：报错可读性（GitLab rodski#2 #3）
+
+- XSD 校验报错首行给「文件:行号、元素路径、非法值」，再给中文原因与修复建议；英文 Reason 与 xsd 片段保留；`details.problems` 提供结构化明细，`str(e)` 不再重复两遍。
+- `data.sqlite` 表 / 行字段不一致一次列出全部问题（最多 20 处），带表名（= 模型名）、DataID、缺少 / 多出的列与修复建议。
+- `type` 批量输入缺列：报模型名、数据表名、DataID、全部缺失元素，并给出「补列填 BLANK / 从模型删除」的建议。
+
+### Added：密文与脱敏（SREQ-012 / SSPEC-012 C-1～C-3，CORE §4.8、指南 §6.6）
+
+- 密文格式 `ENC:v1:<Fernet token>`，只认整值前缀；密钥依次取 `RODSKI_SECRET_KEY`（逗号分隔多把，MultiFernet 轮换）→ `RODSKI_SECRET_KEY_FILE` → `~/.rodski/secret.key`。
+- 使用时解密：GlobalValue 引用、数据表单元格（引用或直接写密文）、DB 连接配置。缺密钥 / 解密失败只让用到该值的步骤失败，`SecretDecryptError`（SKI103），中文且不含密文。
+- 解密后的明文按值登记，日志、`result.xml`、`execution_summary.json`、HTML 报告、`--output` / `--format json`、并行 worker 回传结果中替换为 `***`（4 个字符以下不替换）。
+- CLI：`rodski secret gen-key`、`rodski secret encrypt`（stdin 或不回显交互输入）、`rodski secret check <module>`（只报位置与 OK / 失败）。
+- `rodski case lint` 规则 R-4：密码类字段（password / passwd / pwd / 密码）写明文 → WARNING；pitfalls 新增 `plaintext_password`。
+
+### Fixed
+
+- `start_app` 传入完整 Activity 类名时不再被截成 `.最后一段`（子包里的 Activity 会找不到）。
+
+### 依赖
+
+- 新增必选依赖 `cryptography>=41`（密文加解密）。
+
+### 验证
+
+- 单测：全量通过（见提交说明）；新增 `test_mobile_launch.py`、`test_error_messages_v1115.py`、`test_secret_store.py`。
+- 真机（Android，Appium 3.4.2）：`com.android.settings` 启动 / 完整类名 Activity / restart（pid 变化）通过；`clear_data` 仅在 Appium 辅助应用 `io.appium.settings` 上验证（不对含个人数据的应用清数据）；不存在的 Activity 报错带原因。
+- 本机端到端（接口模块，globalvalue 放 `ENC:v1:` 密码）：有密钥时登录成功、日志 / 结果 / JSON / 报告中搜不到明文；无密钥时只有引用密码的步骤报 SKI103，其他用例通过。
+
 ## [11.14.0] - 2026-12-06
 
 ### Added：鸿蒙 HarmonyOS NEXT 手机（REQ-019 / SREQ-010 / SSPEC-010，17 个关键字、`result.xsd` 不变）

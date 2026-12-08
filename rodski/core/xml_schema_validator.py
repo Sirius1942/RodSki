@@ -8,9 +8,10 @@
 """
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 try:
     import xmlschema
@@ -66,17 +67,179 @@ def _load_schema(kind: str) -> "xmlschema.XMLSchema":
     return _schema_cache[kind]
 
 
-def _format_validation_errors(schema: "xmlschema.XMLSchema", instance) -> List[str]:
-    """收集详细校验错误信息（最多 40 条）。"""
-    errors: List[str] = []
+_MAX_ERRORS = 40
+_SCHEMA_SNIPPET_LINES = 6
+
+# xmlschema 英文原因 → 中文（v11.15.0，GitLab rodski#2）。匹配不上的保留英文原文。
+_REASON_RULES = (
+    (re.compile(r"^attribute (\S+)='(.*)': value must be one of \[(.*)\]$", re.S),
+     lambda m: (f"{m.group(1)}='{m.group(2)}'",
+                f"属性 {m.group(1)} 的值不在允许范围内，可选值: "
+                + " / ".join(v.strip().strip("'\"") for v in m.group(3).split(",")))),
+    (re.compile(r"^attribute (\S+)='(.*)': (.*)$", re.S),
+     lambda m: (f"{m.group(1)}='{m.group(2)}'", f"属性 {m.group(1)} 的值不合法（{m.group(3).strip()}）")),
+    (re.compile(r"^'(\S+)' attribute not allowed for element$"),
+     lambda m: (m.group(1), f"该元素不允许属性 {m.group(1)}（拼写错误或放错了元素）")),
+    (re.compile(r"^missing required attribute '(\S+)'$"),
+     lambda m: ("", f"缺少必填属性 {m.group(1)}")),
+    (re.compile(r"^The content of element '(\S+)' is not complete\. Tag '(\S+)' expected\.$"),
+     lambda m: ("", f"<{m.group(1)}> 内容不完整，缺少子元素 <{m.group(2)}>")),
+    (re.compile(r"^Unexpected child with tag '(\S+)' at position (\d+)\.(?: Tag '(\S+)' expected\.)?$"),
+     lambda m: (f"<{m.group(1)}>", f"第 {m.group(2)} 个子元素 <{m.group(1)}> 不允许出现在这里"
+                + (f"（此处应为 <{m.group(3)}>）" if m.group(3) else ""))),
+    (re.compile(r"^character data between child elements not allowed$"),
+     lambda m: ("", "子元素之间不允许出现文本")),
+)
+
+# 常见错误的修复建议（按 document_kind + 中文原因匹配）
+_FIX_HINTS = (
+    ("model", re.compile(r"<element> 内容不完整，缺少子元素 <location>"),
+     "元素没有定位器：至少写一个 <location type=\"id\">值</location>（type 可选 id / css / xpath / text / vision 等）"),
+    ("model", re.compile(r"属性 type 的值不在允许范围内"),
+     "<location type> 只能用列出的定位类型；旧的 <element type=\"id\" value=\"...\"> 写法已废弃"),
+)
+
+
+def _translate_reason(reason: str) -> Tuple[str, str]:
+    """返回 (非法值, 中文原因)；不认识的原因返回 ("", 英文原文)。"""
+    text = (reason or "").strip()
+    for pattern, build in _REASON_RULES:
+        m = pattern.match(text)
+        if m:
+            return build(m)
+    return "", text
+
+
+def _instance_line(err) -> Optional[int]:
+    line = getattr(err, "sourceline", None)
+    if isinstance(line, int):
+        return line
+    line = getattr(getattr(err, "elem", None), "sourceline", None)
+    return line if isinstance(line, int) else None
+
+
+def _element_label(err) -> str:
+    """出错元素的简述：标签 + name/id 属性（便于在模型 / 用例里搜到）。"""
+    elem = getattr(err, "elem", None)
+    if elem is None or not hasattr(elem, "get"):
+        return ""
+    tag = elem.tag.split("}")[-1] if isinstance(elem.tag, str) else ""
+    attrs = " ".join(f"{k}=\"{elem.get(k)}\"" for k in ("name", "id") if elem.get(k))
+    return f"<{tag}{' ' + attrs if attrs else ''}>"
+
+
+def _to_text(elem) -> str:
     try:
-        for err in schema.iter_errors(instance):
-            errors.append(str(err).strip())
-            if len(errors) >= 40:
-                break
-    except Exception:
+        from lxml import etree as _lx  # noqa: WPS433
+        if isinstance(elem, _lx._Element):
+            return _lx.tostring(elem, encoding="unicode", with_tail=False)
+    except ImportError:  # pragma: no cover
         pass
-    return errors
+    return ET.tostring(elem, encoding="unicode")
+
+
+def _instance_snippet(err) -> str:
+    elem = getattr(err, "elem", None)
+    if elem is None:
+        return ""
+    try:
+        raw = re.sub(r'\s+xmlns(:\w+)?="[^"]*"', "", _to_text(elem).strip())
+    except Exception:  # noqa: BLE001
+        return ""
+    lines = raw.splitlines()
+    first = lines[0] if lines else ""
+    return first[:300] + ("…" if len(first) > 300 or len(lines) > 1 else "")
+
+
+def _schema_snippet(err) -> str:
+    elem = getattr(getattr(err, "validator", None), "elem", None)
+    if elem is None:
+        return ""
+    try:
+        raw = re.sub(r'\s+xmlns(:\w+)?="[^"]*"', "", ET.tostring(elem, encoding="unicode").strip())
+    except Exception:  # noqa: BLE001
+        return ""
+    lines = [ln.rstrip() for ln in raw.splitlines() if ln.strip()]
+    if len(lines) > _SCHEMA_SNIPPET_LINES:
+        lines = lines[:_SCHEMA_SNIPPET_LINES] + [f"…（共 {len(lines)} 行，已截断）"]
+    return "\n".join(lines)
+
+
+def _problem_from_error(err, file_label: str, kind: Optional[str]) -> Dict[str, object]:
+    reason_raw = str(getattr(err, "reason", None) or getattr(err, "message", None) or err).strip()
+    value, reason = _translate_reason(reason_raw)
+    hint = action_hint_for([reason_raw]) if kind == "case" else None
+    for hint_kind, pattern, text in () if hint else _FIX_HINTS:
+        if (kind is None or kind == hint_kind) and pattern.search(reason):
+            hint = text
+            break
+    return {
+        "file": file_label,
+        "line": _instance_line(err),
+        "path": getattr(err, "path", None) or "",
+        "element": _element_label(err),
+        "value": value,
+        "reason": reason,
+        "reason_raw": reason_raw,
+        "instance": _instance_snippet(err),
+        "schema": _schema_snippet(err),
+        "hint": hint,
+    }
+
+
+def render_problem(p: Dict[str, object]) -> str:
+    """一条错误的文本：首行 = 文件:行号 元素路径 非法值 —— 中文原因；其后是修复建议、原文、英文原因与 xsd 片段。"""
+    loc = f"{p['file']}:{p['line']}" if p.get("line") else str(p["file"])
+    head = f"{loc} {p['path']}"
+    if p.get("element"):
+        head += f" {p['element']}"
+    if p.get("value"):
+        head += f" 非法值 {p['value']}"
+    head += f" —— {p['reason']}"
+    lines = [head]
+    if p.get("hint"):
+        lines.append(f"    修复建议: {p['hint']}")
+    if p.get("instance"):
+        lines.append(f"    原文: {p['instance']}")
+    if p.get("reason_raw") and p["reason_raw"] != p["reason"]:
+        lines.append(f"    Reason: {p['reason_raw']}")
+    if p.get("schema"):
+        lines.append("    Schema 片段:")
+        lines.extend(f"      {ln}" for ln in str(p["schema"]).splitlines())
+    return "\n".join(lines)
+
+
+def _parse_with_lines(instance):
+    """文件路径用 lxml 解析以拿到行号（未安装 lxml 或解析失败时原样返回）。"""
+    if not isinstance(instance, (str, Path)):
+        return instance
+    try:
+        from lxml import etree as _lx  # noqa: WPS433
+        return _lx.parse(str(instance))
+    except Exception:  # noqa: BLE001
+        return instance
+
+
+def collect_problems(schema: "xmlschema.XMLSchema", instance, file_label: str = "",
+                     kind: Optional[str] = None) -> List[Dict[str, object]]:
+    """结构化校验错误（最多 40 条）：file / line / path / element / value / reason / reason_raw /
+    instance / schema / hint。"""
+    label = file_label or (str(instance) if isinstance(instance, (str, Path)) else "<in-memory>")
+    problems: List[Dict[str, object]] = []
+    try:
+        for err in schema.iter_errors(_parse_with_lines(instance)):
+            problems.append(_problem_from_error(err, label, kind))
+            if len(problems) >= _MAX_ERRORS:
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    return problems
+
+
+def _format_validation_errors(schema: "xmlschema.XMLSchema", instance, file_label: str = "",
+                              kind: Optional[str] = None) -> List[str]:
+    """校验错误文本（最多 40 条）：每条先给 文件:行号、元素路径、非法值、中文原因，再给细节（v11.15.0）。"""
+    return [render_problem(p) for p in collect_problems(schema, instance, file_label, kind)]
 
 
 # v11.6.0 C4：UI 原子动作误写为 action 时的修复提示（CORE §1.2 / §5）
@@ -103,6 +266,14 @@ def action_hint_for(errors: List[str]) -> Optional[str]:
             return (f"action='{bad}' 不在 17 个关键字中（CORE §5）；"
                     f"若是 UI 原子动作：{UI_ACTION_HINT}")
     return None
+
+
+def _schema_error_message(xsd_name: str, label: str, errs: List[str], hint: Optional[str]) -> str:
+    msg = (f"XML 不符合 Schema 约束 ({xsd_name}): {label}（共 {len(errs)} 处）\n"
+           + "\n".join(f"  - {line}" for line in errs[:_MAX_ERRORS]))
+    if hint:
+        msg += f"\n  提示: {hint}"
+    return msg
 
 
 def _syntax_error(path: Path, kind: str, err: Exception) -> XmlSyntaxError:
@@ -191,23 +362,19 @@ class RodskiXmlValidator:
             # 非良构 XML（如属性里写了裸 &&）：附带修复提示（v11.6.0 C3）
             raise _syntax_error(path, kind, e) from e
         except _XsdValidationError as e:
-            errs = _format_validation_errors(schema, str(path))
-            if not errs:
-                errs = [str(e)]
-            msg = (
-                f"XML 不符合 Schema 约束 ({SCHEMA_FILES[kind]}): {path}\n"
-                + "\n".join(f"  - {line}" for line in errs[:40])
-            )
-            hint = action_hint_for(errs) if kind == "case" else None
+            problems = collect_problems(schema, str(path), str(path), kind)
+            errs = [render_problem(p) for p in problems] or [str(e)]
+            hint = action_hint_for([str(p["reason_raw"]) for p in problems] or errs) if kind == "case" else None
+            details: Dict[str, object] = {"problems": problems}
             if hint:
-                msg += f"\n  提示: {hint}"
+                details["hint"] = hint
             raise XmlSchemaValidationError(
-                msg,
+                _schema_error_message(SCHEMA_FILES[kind], str(path), errs, hint),
                 xml_path=str(path),
                 document_kind=kind,
                 schema_path=str(xsd_path),
                 validation_errors=errs,
-                **({"details": {"hint": hint}} if hint else {}),
+                details=details,
             ) from e
 
     @classmethod
@@ -226,19 +393,15 @@ class RodskiXmlValidator:
         try:
             schema.validate(tree)
         except _XsdValidationError as e:
-            errs = _format_validation_errors(schema, tree)
-            if not errs:
-                errs = [str(e)]
-            msg = (
-                f"XML 不符合 Schema 约束 ({SCHEMA_FILES[kind]}): {label}\n"
-                + "\n".join(f"  - {line}" for line in errs[:40])
-            )
+            problems = collect_problems(schema, tree, label, kind)
+            errs = [render_problem(p) for p in problems] or [str(e)]
             raise XmlSchemaValidationError(
-                msg,
+                _schema_error_message(SCHEMA_FILES[kind], label, errs, None),
                 xml_path=label,
                 document_kind=kind,
                 schema_path=str(xsd_path),
                 validation_errors=errs,
+                details={"problems": problems},
             ) from e
 
     @classmethod

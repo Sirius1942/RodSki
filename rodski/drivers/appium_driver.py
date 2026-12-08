@@ -100,9 +100,94 @@ class AppiumDriver(BaseDriver):
     RECORDING_FALLBACK_SHORT_SIDE = 720
     RECORDING_PROBE_SECONDS = 1.0
 
-    def launch(self, **kwargs) -> None:
-        """启动应用"""
-        pass
+    def launch(self, app_package: Optional[str] = None, app_activity: Optional[str] = None,
+               bundle_id: Optional[str] = None, restart: bool = False, clear_data: bool = False,
+               **kwargs) -> bool:
+        """启动 / 激活 App（v11.15.0，GitLab rodski#1）。
+
+        Android：``app_package`` 必填，``app_activity`` 可选（省略时启动应用的入口 Activity）。
+        iOS：``bundle_id`` 必填。
+        ``restart``：先结束应用再启动（冷启动）；``clear_data``：先清除应用数据再启动
+        （Android ``mobile: clearApp``，失败时退回 ``adb shell pm clear``；清数据本身会结束应用）。
+        iOS 不支持清数据（XCUITest 没有该能力），``clear_data`` 为真时直接报错。
+
+        失败一律抛 :class:`DriverError`，不静默成功。
+        """
+        if self._is_android():
+            package = (app_package or "").strip()
+            if not package:
+                raise DriverError("Android launch 缺少 app_package（应用包名，如 com.android.settings）")
+            activity = (app_activity or "").strip() or None
+            if clear_data:
+                self._clear_android_app_data(package)
+            elif restart:
+                self._terminate_app(package)
+            self._last_start_error = ""
+            if not self.start_app(package, activity):
+                reason = (getattr(self, "_last_start_error", "") or "").rstrip("。. ")
+                raise DriverError(
+                    f"启动 App 失败: {package}" + (f"/{activity}" if activity else "")
+                    + (f" (device={self.udid})" if self.udid else "")
+                    + (f"：{reason}" if reason else "")
+                    + ("。请确认包已安装、Activity 名正确且已导出（exported），"
+                       "不确定时 app_activity 留空（BLANK）只按包名启动" if activity else "。请确认包已安装"))
+            return True
+        bundle = (bundle_id or "").strip()
+        if not bundle:
+            raise DriverError("iOS launch 缺少 bundle_id（应用 Bundle ID，如 com.apple.Preferences）")
+        if clear_data:
+            raise DriverError(
+                "iOS 不支持 launch 清除应用数据（XCUITest 没有清数据能力）：请把 clear_data 改为 false；"
+                "需要干净环境时用 capabilities 的 fullReset，或卸载重装应用")
+        if restart:
+            self._terminate_app(bundle)
+        try:
+            self.driver.activate_app(bundle)
+        except Exception as e:
+            raise DriverError(f"启动 App 失败: {bundle}: {e}") from e
+        logger.info(f"App 已启动: {bundle}" + (f" (device={self.udid})" if self.udid else ""))
+        return True
+
+    def _adb_cmd(self, *args: str) -> list:
+        import shutil
+        cmd = [shutil.which("adb") or "adb"]
+        if self.udid:
+            cmd += ["-s", self.udid]
+        return cmd + list(args)
+
+    def _terminate_app(self, app_id: str) -> None:
+        """结束应用（restart 用）。应用本来就没运行不算失败。"""
+        try:
+            self.driver.terminate_app(app_id)
+            logger.info(f"已结束应用: {app_id}")
+            return
+        except Exception as e:
+            if not self._is_android():
+                raise DriverError(f"结束应用失败: {app_id}: {e}") from e
+            logger.warning(f"terminate_app 失败，改用 adb am force-stop: {app_id}: {e}")
+        import subprocess
+        result = subprocess.run(self._adb_cmd("shell", "am", "force-stop", app_id),
+                                capture_output=True, text=True, timeout=15)
+        if result.returncode != 0:
+            raise DriverError(f"结束应用失败: {app_id}: {(result.stderr or '').strip() or result.returncode}")
+        logger.info(f"已结束应用（adb am force-stop）: {app_id}")
+
+    def _clear_android_app_data(self, package: str) -> None:
+        """清除 Android 应用数据（同时结束应用）。先走 Appium ``mobile: clearApp``，失败再用 adb pm clear。"""
+        try:
+            self.driver.execute_script("mobile: clearApp", {"appId": package})
+            logger.info(f"已清除应用数据: {package}")
+            return
+        except Exception as e:
+            logger.warning(f"mobile: clearApp 失败，改用 adb pm clear: {package}: {e}")
+        import subprocess
+        result = subprocess.run(self._adb_cmd("shell", "pm", "clear", package),
+                                capture_output=True, text=True, timeout=30)
+        out = ((result.stdout or "") + (result.stderr or "")).strip()
+        if result.returncode != 0 or "Success" not in out:
+            raise DriverError(f"清除应用数据失败: {package}: {out or result.returncode}"
+                              + (f" (device={self.udid})" if self.udid else ""))
+        logger.info(f"已清除应用数据（adb pm clear）: {package}")
 
     def close(self) -> None:
         if self.driver:
@@ -431,13 +516,14 @@ class AppiumDriver(BaseDriver):
         try:
             if activity:
                 import subprocess
-                import shutil
-                adb = shutil.which("adb") or "adb"
-                short = activity if activity.startswith(".") else f".{activity.split('.')[-1]}"
-                cmd = [adb]
-                if self.udid:
-                    cmd += ["-s", self.udid]
-                cmd += ["shell", "am", "start", "-n", f"{package_or_bundle}/{short}"]
+                # Activity 写法（与 am start -n 一致）：以 . 开头 = 相对包名；含 . = 完整类名
+                # （原样传，v11.15.0 前会被截成 .最后一段，com.x.ui.Main 变成 .Main 导致找不到）；
+                # 不含 . 的裸类名补成 .Name
+                if activity.startswith(".") or "." in activity:
+                    short = activity
+                else:
+                    short = f".{activity}"
+                cmd = self._adb_cmd("shell", "am", "start", "-n", f"{package_or_bundle}/{short}")
                 result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
                 # am start 的退出码不可靠：Activity 不存在时它照样返回 0，只在 stderr
                 # 打印 `Error type 3`。故两条都查。判据取具体标记而非裸的 "Error"
@@ -449,6 +535,7 @@ class AppiumDriver(BaseDriver):
                 )
                 if failed:
                     logger.error(f"adb am start 失败: {stderr or result.returncode}")
+                    self._last_start_error = " ".join((stderr or f"exit={result.returncode}").split())[:300]
                     return False
                 logger.info(f"adb am start 成功: {package_or_bundle}/{short}"
                             + (f" (device={self.udid})" if self.udid else ""))
@@ -458,6 +545,7 @@ class AppiumDriver(BaseDriver):
                 return True
         except Exception as e:
             logger.error(f"启动 App 失败: {package_or_bundle}/{activity}, {e}")
+            self._last_start_error = str(e)[:300]
             return False
 
     def get_text(self, x1: int, y1: int, x2: int, y2: int) -> str:

@@ -42,6 +42,41 @@
 <test_step action="navigate" model="" data="GlobalValue.Mobile.AppTarget"/>
 ```
 
+#### 14.2.1 用 launch 启动 / 重启 / 清数据（v11.15.0）
+
+需要**先重启 App** 或**先清空 App 数据**再启动，或者希望包名写在数据表里时，用 `launch` + 移动端模型：
+
+```xml
+<!-- model.xml：只用于启动的移动端模型，不需要元素 -->
+<model name="SettingsApp" driver_type="android"/>
+<model name="PrefsApp" driver_type="ios"/>
+<model name="HmApp" driver_type="harmony"/>
+```
+
+| 数据表 | DataID | app_package | app_activity | restart | clear_data | 说明 |
+|--------|--------|-------------|--------------|---------|------------|------|
+| `SettingsApp` | `A001` | `com.android.settings` | `BLANK` | `否` | `否` | 只启动（已在运行则切到前台） |
+| `SettingsApp` | `A002` | `com.android.settings` | `BLANK` | `是` | `否` | 先结束进程再启动（冷启动） |
+| `SettingsApp` | `A003` | `com.example.app` | `.ui.SplashActivity` | `否` | `是` | 先清除应用数据再启动（回到首次安装状态） |
+
+```xml
+<test_step action="launch" model="SettingsApp" data="A002"/>
+```
+
+字段说明（同一张表所有行字段必须一致，不用的填 `BLANK`）：
+
+| 平台（模型 `driver_type`） | 必填 | 可选 |
+|------|------|------|
+| `android` | `app_package` | `app_activity`：`.Name` = 相对包名；`com.x.ui.Name` = 完整类名原样使用；留空 = 按包名启动默认入口 |
+| `ios` | `bundle_id` | — |
+| `harmony` | `bundle_name` | `ability_name`（留空 = 主 Ability） |
+| `mobile` | 按 `Mobile.Platform` 取上面对应平台的字段 | |
+
+- `restart` / `clear_data` 可省略（= 否）。真值：`true` / `是` / `1` / `yes`；假值：`false` / `否` / `0` / `no` / 空 / `BLANK`；写其他值报参数错误。
+- `clear_data` 会清掉该 App 的**全部本地数据**（登录态、缓存、设置），只对被测 App 使用；清数据本身会结束进程，同时写 `restart` 也只启动一次。
+- **iOS 不支持 `clear_data`**（XCUITest 没有清数据接口），置为真直接报错；需要干净状态请在 GlobalValue 配 `fullReset` 或重装 App。
+- 包名不存在、Activity 写错或未导出（`exported=false`）时步骤失败，错误里带 `am start` 的原文。不确定 Activity 时 `app_activity` 填 `BLANK`，只按包名启动。
+
 ### 14.3 Mobile GlobalValue 配置
 
 ```xml

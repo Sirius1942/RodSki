@@ -49,6 +49,7 @@ from .runtime_context import RuntimeContext
 from . import auto_wait as _aw
 from .auto_wait import AutoWaitConfigError, Deadline, ElementWaitTimeoutError, LocatorsUnsupportedError
 from .gui_agent_bridge import GuiAgentError, is_gui_error
+from . import secret_store as _secret_store
 
 logger = logging.getLogger("rodski")
 
@@ -262,9 +263,10 @@ class HookResult:
 
 
 def _mask_passwords(value: Any) -> Any:
-    """日志输出用：把以 `.Password` 结尾的字符串（含嵌套 dict/list 中的）替换为 `***`。"""
+    """日志输出用：把以 `.Password` 结尾的字符串（含嵌套 dict/list 中的）替换为 `***`；
+    v11.15.0（SREQ-012 C-3）起，字符串中出现的已解密明文（按值登记的敏感值）也替换为 `***`。"""
     if isinstance(value, str):
-        return '***' if value.endswith('.Password') else value
+        return '***' if value.endswith('.Password') else _secret_store.mask_text(value)
     if isinstance(value, dict):
         return {k: _mask_passwords(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -2032,6 +2034,22 @@ class KeywordEngine:
 
         operations = []
         resolved_values = {}
+        missing_fields = [name for name in model
+                          if not name.startswith('__') and name not in data_row]
+        if missing_fields:
+            # GitLab rodski#3：报模型名 / 表名 / DataID / 全部缺列，并给修复建议
+            # 保留旧措辞「模型元素 'x' 在数据行 'y' 中缺少对应字段」便于检索
+            raise InvalidParameterError(
+                keyword="type",
+                param_name="data",
+                reason=(
+                    f"type 批量输入失败: 模型元素 '{missing_fields[0]}' 在数据行 '{data_id}' 中缺少对应字段"
+                    f"（模型 {model_name} 有 {len(missing_fields)} 个元素在数据表 {table_name} 的行 {data_id} "
+                    f"中没有同名列: {', '.join(missing_fields)}）。"
+                    f"修复建议: 在数据表 {table_name} 补上这些列，本步不操作的元素填 BLANK；"
+                    f"若元素已废弃，从模型 {model_name} 删除"
+                ),
+            )
         for element_name, element_info in model.items():
             if element_name.startswith('__'):
                 continue
@@ -2485,12 +2503,79 @@ class KeywordEngine:
                 self._ensure_driver()
                 result = self.driver.launch(app_path=target)
         else:
-            # Desktop 模型: 启动桌面应用
             target_driver = self._get_driver_for_type(driver_type)
-            result = self._execute_desktop_launch(model_name, data_ref, target_driver)
+            if driver_type in self._MOBILE_LAUNCH_TYPES:
+                # 移动端模型（v11.15.0，GitLab rodski#1）：按包名 / Bundle ID 启动，支持重启与清数据
+                platform = self._resolve_mobile_platform() if driver_type == "mobile" else driver_type
+                result = self._execute_mobile_launch(model_name, data_ref, target_driver, platform)
+            else:
+                # Desktop 模型: 启动桌面应用
+                result = self._execute_desktop_launch(model_name, data_ref, target_driver)
 
         self.store_return(True)
         return result
+
+    _MOBILE_LAUNCH_TYPES = ("android", "ios", "harmony", "mobile")
+    # 各平台 launch 数据行字段：(应用标识字段, 入口字段或 None)
+    _MOBILE_LAUNCH_FIELDS = {
+        "android": ("app_package", "app_activity"),
+        "ios": ("bundle_id", None),
+        "harmony": ("bundle_name", "ability_name"),
+    }
+    _TRUE_VALUES = ("true", "1", "yes", "y", "是")
+    _FALSE_VALUES = ("", "false", "0", "no", "n", "否", "blank", "null", "none")
+
+    def _launch_flag(self, model_name: str, data_ref: str, field: str, raw: Any) -> bool:
+        if raw is None or isinstance(raw, bool):
+            return bool(raw)
+        text = str(raw).strip().lower()
+        if text in self._TRUE_VALUES:
+            return True
+        if text in self._FALSE_VALUES:
+            return False
+        raise InvalidParameterError(
+            "launch", field,
+            f"{model_name}.{data_ref} 的 {field}='{raw}' 不是布尔值，请填 true / false（也接受 1/0、是/否）")
+
+    def _launch_text(self, raw: Any) -> str:
+        if raw is None:
+            return ""
+        text = str(raw).strip()
+        if self.data_resolver and text:
+            text = str(self.data_resolver.resolve_with_return(text)).strip()
+        return "" if text.upper() in ("BLANK", "NULL", "NONE") else text
+
+    def _execute_mobile_launch(self, model_name: str, data_ref: str, driver: BaseDriver, platform: str) -> bool:
+        """移动端 launch：数据行字段见 ``_MOBILE_LAUNCH_FIELDS``，另有 restart / clear_data（布尔，可省略）。"""
+        if not self.data_manager:
+            raise DriverError("data_manager 未初始化")
+        if not data_ref:
+            raise InvalidParameterError("launch", "data", f"移动端 launch 需要 DataID（模型 '{model_name}' 的数据行）")
+        data = self.data_manager.get_data(model_name, data_ref)
+        if not data:
+            raise InvalidParameterError(
+                "launch", "data", f"数据不存在: 表 '{model_name}' 中找不到 DataID='{data_ref}'")
+        id_field, entry_field = self._MOBILE_LAUNCH_FIELDS[platform]
+        app_id = self._launch_text(data.get(id_field))
+        if not app_id:
+            raise InvalidParameterError(
+                "launch", id_field,
+                f"{platform} 模型 '{model_name}' 的数据行 {data_ref} 缺少 {id_field}"
+                + {"android": "（应用包名，如 com.android.settings）",
+                   "ios": "（Bundle ID，如 com.apple.Preferences）",
+                   "harmony": "（bundleName）"}[platform])
+        entry = self._launch_text(data.get(entry_field)) if entry_field else ""
+        restart = self._launch_flag(model_name, data_ref, "restart", data.get("restart"))
+        clear_data = self._launch_flag(model_name, data_ref, "clear_data", data.get("clear_data"))
+        kwargs: Dict[str, Any] = {id_field: app_id, "restart": restart, "clear_data": clear_data}
+        if entry_field:
+            kwargs[entry_field] = entry or None
+        logger.info(f"启动 App: {app_id}" + (f"/{entry}" if entry else "")
+                    + (" [清数据]" if clear_data else " [重启]" if restart else ""))
+        result = driver.launch(**kwargs)
+        if result is False:
+            raise DriverError(f"启动 App 失败: {app_id}")
+        return True
 
     def _execute_navigate(self, model_name: str, data_ref: str) -> bool:
         """执行 Web 导航"""
@@ -4322,6 +4407,8 @@ class KeywordEngine:
             logger.warning(f"GlobalValue 中未找到连接配置: {conn_var}")
             return None
 
+        # v11.15.0 SREQ-012 C-3：连接配置里的 ENC:v1: 密文在建连时解密
+        config = {k: _secret_store.reveal(v, f"GlobalValue.{conn_var}.{k}") for k, v in config.items()}
         db_type = config.get('type', 'sqlite').lower()
         host = config.get('host', 'localhost')
         port = config.get('port', '')

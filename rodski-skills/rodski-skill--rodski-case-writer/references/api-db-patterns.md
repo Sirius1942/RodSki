@@ -15,6 +15,7 @@ RodSki 接口和数据库用例使用本文。实时契约仍以 `TEST_CASE_WRIT
 - 必要时显式保留传输字段：`_method`、`_url`、headers、body/form 字段、redirects 和期望响应字段。
 - 只有环境 URL 和 token 确实是全局值时，才放进 `globalvalue.xml`。
 - 对稳定环境值使用 `GlobalValue.Group.Var` 引用，不要用于临时 case 数据。
+- 登录密码、DB 密码等放 globalvalue 时写密文（RodSki ≥ 11.15.0）：`printf '%s' "$PW" | rodski secret encrypt` 得到 `ENC:v1:...`；执行机配 `RODSKI_SECRET_KEY`，用前跑 `rodski secret check <module>`。`rodski case lint` 对明文密码字段报 WARNING（`plaintext_password`）。
 - 优先使用 model/data 驱动的请求构造，而不是一次性 Python 脚本。
 
 ## `run` 边界
@@ -27,7 +28,7 @@ RodSki 接口和数据库用例使用本文。实时契约仍以 `TEST_CASE_WRIT
 ## DB 主路径
 
 - DB 测试使用 `DB` 加数据库模型和 `data.sqlite` 查询参数。
-- DB 连接配置放在 `data/globalvalue.xml`。
+- DB 连接配置放在 `data/globalvalue.xml`；`password` 可写 `ENC:v1:` 密文，建连时解密（RodSki ≥ 11.15.0）。
 - SQL 不应直接嵌入 `case.xml`。
 - 查询行应有清晰的 DataID，验证行应断言真实业务值。
 - DB `_verify` 行不得将最新 Return 自引用为期望值。

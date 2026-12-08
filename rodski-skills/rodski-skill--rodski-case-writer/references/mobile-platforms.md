@@ -11,6 +11,8 @@
 | iOS | `ios` | `app://ios/{BundleId}` | 设备 / 模拟器 UDID |
 | 鸿蒙 NEXT（RodSki ≥ 11.14.0） | `harmony` | `app://harmony/{bundleName}[/{abilityName}]` | `hdc list targets` 设备号（真机序列号或 `ip:port`） |
 
+- **重启 / 清数据再启动**（RodSki ≥ 11.15.0）：用 `launch <移动端模型> <DataID>`，数据行写 `app_package`（iOS `bundle_id`、鸿蒙 `bundle_name`），可选 `app_activity` / `ability_name`、`restart`、`clear_data`（是/否，不用的填 `BLANK`）。`clear_data` 会清掉 App 全部本地数据（登录态等），只对被测 App 用；iOS 不支持 `clear_data`。11.15.0 之前移动端 `launch` 是空操作（步骤显示成功但什么都没做），旧版本只能用 `navigate app://...`。
+- Android `app_activity` / `app://android/包名/Activity`：Activity 必须是**已导出**的入口（如启动页 `.ui.SplashActivity`），未导出的 `MainActivity` 会启动失败；不确定时只写包名。
 - 平台名一律小写。`Mobile.Platform` 填了上表以外的值会直接报「不支持的平台」（11.14.0 起，不再退回 android）。
 - 一套模型跨平台共用时写 `driver_type="mobile"`，运行期按 `Mobile.Platform` / `--platform` 解析；平台专用定位器加 `platform="android|ios|harmony"`。
 - 用例里不要写死设备号，放 `globalvalue.xml` 的 `Mobile.UDID` 或由 `--udid` / 工厂下发。

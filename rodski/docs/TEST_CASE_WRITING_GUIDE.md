@@ -1,7 +1,7 @@
 # RodSki 用例编写指南
 
-**版本**: v11.14.0
-**日期**: 2026-12-03
+**版本**: v11.15.0
+**日期**: 2026-12-07
 **适用框架**: RodSki v11.10.0+
 
 ---
@@ -325,7 +325,7 @@ case/
 | `verify` | 批量验证（UI / 接口 / DB）；默认 `strict`（UI / DB 模型的 `_verify` 行须包含模型全部字段），`match_mode="subset"` 只比较写出的字段；接口模型只比较 `_verify` 行中写出且模型已声明的字段，`status` 恒按 HTTP 状态码比较（[§5.7.3](#573-strict--subset-与-blank)）；任一比较字段不一致即步骤失败 |
 | `wait` | 等待 |
 | `navigate` | 打开 URL |
-| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（模型 `driver_type="windows\|macos"`，数据行写 `app_path` / `app_name`）；Web 模型或 `model` 为空时只接受 http(s) URL，等同 `navigate`（[§13.2](#132-launch-关键字)） |
+| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（模型 `driver_type="windows\|macos"`，数据行写 `app_path` / `app_name`）；移动端模型（`android\|ios\|harmony\|mobile`）数据行写包名等，可选 `restart` / `clear_data`（v11.15.0，[§14.2.1](#1421-用-launch-启动--重启--清数据v11150)）；Web 模型或 `model` 为空时只接受 http(s) URL，等同 `navigate`（[§13.2](#132-launch-关键字)） |
 | `assert` | 图片 / 视频视觉断言：`data="assert[type=image\|video,reference=...,threshold=0.8]"`，相似度不足时步骤失败（[§8.1](#81-ui-操作关键字)）；值断言请用 `verify` |
 | `upload_file` | 上传文件 |
 | `clear` | 清空输入 |
@@ -1188,7 +1188,7 @@ UI 模型的 `verify` 会在自动等待 `DefaultValue.AutoWait` 毫秒内（例
 |----|----------|------|
 | 某条用例的输入数据、期望值 | `data.sqlite` 的数据表 / `_verify` 表 | 用例数据要跟用例一起维护、按 DataID 引用（[§5](#5-数据表--测试数据编写)） |
 | 运行时产生的值（订单号、token、接口返回字段） | `set` / `get` 命名变量、`${Return[-N]}`、模型 `auto_capture` | 每次运行都不同，写死在全局变量里会过期 |
-| 生产环境或个人的真实密码、密钥 | 不要写进任何被提交的文件；使用测试环境专用账号 | 避免把敏感信息提交进仓库（CORE §16.2）。框架目前不支持从环境变量读取 globalvalue，测试账号的密码如需放在 globalvalue，应只用于测试环境 |
+| 生产环境或个人的真实密码、密钥 | 不要写进任何被提交的文件；使用测试环境专用账号 | 避免把敏感信息提交进仓库（CORE §16.2）。测试账号的密码需要放进 globalvalue 时写 `ENC:v1:` 密文（v11.15.0，见 [§6.6](#66-密码用密文v11150)） |
 | 只有一两条用例用到的常量 | 这些用例自己的数据行 | 全局变量越少越好找，不要把它当"公共常量池" |
 
 **换环境只改 globalvalue**：用例、模型、数据表里凡是涉及环境的值都用 `GlobalValue.组名.变量名` 引用，切换 beta / ci / prod 时只替换 `globalvalue.xml`，其余文件不动（`rodski-skill--switch-rodski-env` 就是按这个约定工作的）。
@@ -1390,6 +1390,51 @@ DB 关键字最终仍通过 `globalvalue.xml` 中的组读取数据库连接参�
 | sqlite_db | password | 密码 |
 
 因此，Case XML 中 DB 关键字的 `model` 属性**不再**填写连接组名，而是填写数据库模型名。
+
+`password` 可以写 `ENC:v1:` 密文（v11.15.0，§6.6），建连时解密。
+
+### 6.6 密码用密文（v11.15.0）
+
+登录密码、数据库密码等不要明文写进 `globalvalue.xml` 或数据表，改写成 `ENC:v1:` 密文（契约见 CORE §4.8）。
+
+**1. 准备密钥**（每个执行环境一次；密钥不要提交进仓库）
+
+```bash
+rodski secret gen-key                      # 输出一把 44 位密钥
+export RODSKI_SECRET_KEY='<上一步的密钥>'   # 或保存到 ~/.rodski/secret.key（权限 600），或用 RODSKI_SECRET_KEY_FILE 指向密钥文件
+```
+
+读取顺序：`RODSKI_SECRET_KEY` → `RODSKI_SECRET_KEY_FILE` → `~/.rodski/secret.key`。轮换密钥时写成 `新密钥,旧密钥`：新密钥加密，新旧都能解密。
+
+**2. 加密并写入 globalvalue**
+
+```bash
+rodski secret encrypt                      # 终端下交互输入（不回显、输两次）
+printf '%s' "$PW" | rodski secret encrypt  # 或从管道读入
+```
+
+```xml
+<group name="Account">
+  <var name="Admin" value="qa_admin"/>
+  <var name="Password" value="ENC:v1:gAAAAABn...（整段密文）"/>
+</group>
+```
+
+**3. 在数据表里引用**（推荐引用 GlobalValue，也可以直接把密文填进单元格）
+
+| DataID | username | password |
+|--------|----------|----------|
+| L001 | GlobalValue.Account.Admin | GlobalValue.Account.Password |
+
+**4. 运行前自检**：`rodski secret check <module>` 用当前密钥逐个试解模块里的密文，只输出位置和 OK / 失败，不输出明文。
+
+规则：
+
+- 只有**整个值**以 `ENC:v1:` 开头才算密文。
+- 用到该值的步骤才解密：缺密钥或密钥不对时，只有该步骤失败（SKI103，中文说明，不含密文），其他步骤照常执行。
+- 解密后的明文在日志、`result.xml`、`execution_summary.json`、HTML 报告、`--output` / `--format json` 结果中一律显示为 `***`（4 个字符以下的短值不做替换）；截图、录屏不做处理。
+- `run` 脚本拿到的 `GlobalValue` 仍是密文。
+- `rodski case lint` 对名字含 `password` / `passwd` / `pwd` / `密码` 的变量或字段写明文时给出 WARNING：「建议改为密文（rodski secret encrypt）」。
 
 ---
 
@@ -1639,7 +1684,7 @@ INSERT INTO rs_field VALUES ('PayAPI', 'D001', 'txn_no', 'TXN${date(today, %Y%m%
 | **get** | 三模式取值：model+DataID → 模型元素文本（推荐）；CSS 选择器 → UI 元素文本（低级补充）；变量名 → 命名变量读取 | 模型名（可选） | DataID 或 CSS 选择器 或 变量名 |
 | **screenshot** | 手动截图 | — | 文件路径 |
 | **upload_file** | 上传文件 | — | 文件路径 |
-| **launch** | 启动桌面应用（Desktop 模型）；Web 模型或 model 为空时只接受 http(s) URL，等同 navigate，见 [§13.2](#132-launch-关键字) | Desktop 模型名（`driver_type="windows\|macos"`）或空 | DataID（数据行含 `app_path` / `app_name`）或 http(s) URL |
+| **launch** | 启动桌面应用（Desktop 模型）或移动端 App（可先重启 / 清数据，v11.15.0，见 [§14.2.1](#1421-用-launch-启动--重启--清数据v11150)）；Web 模型或 model 为空时只接受 http(s) URL，等同 navigate，见 [§13.2](#132-launch-关键字) | Desktop / 移动端模型名或空 | DataID（桌面数据行含 `app_path` / `app_name`；移动端含 `app_package` / `bundle_id` / `bundle_name`，可选 `restart` / `clear_data`）或 http(s) URL |
 | **assert** | 图片 / 视频视觉断言，相似度低于阈值时步骤失败（v11.8.17 起） | — | `assert[type=image,reference=...,threshold=0.8]` |
 
 > **UI 元素取值推荐方式**：优先使用 `get ModelName DataID`（模型模式）或 `verify` + model + 数据表。`get #selector` 直接获取 UI 元素文本属于低级补充手段，不推荐在常规业务用例主链路中使用。
@@ -2774,6 +2819,7 @@ export ANTHROPIC_API_KEY=your_api_key
 - 数据行既没有 `app_path` 也没有 `app_name` 时报参数错误。启动后框架固定等待约 1 秒。
 - **Web 模型或 `model` 为空时，`launch` 只接受完整的 `http://` / `https://` URL，等同于 `navigate`**；应用名（如 `notepad.exe`）、漏写协议、`ftp://` 等其他值都报参数错误（v11.8.26）。旧写法 `<test_step action="launch" model="" data="notepad.exe"/>` 已不可用。
 - 接口模型不支持 `launch`（报参数错误，请用 `send`）。
+- 移动端 `launch`（启动 / 重启 / 清数据）见 [§14.2.1](#1421-用-launch-启动--重启--清数据v11150)。
 
 ### 13.3 vision_bbox 坐标约定
 
@@ -2877,6 +2923,41 @@ export ANTHROPIC_API_KEY=your_api_key
 ```xml
 <test_step action="navigate" model="" data="GlobalValue.Mobile.AppTarget"/>
 ```
+
+#### 14.2.1 用 launch 启动 / 重启 / 清数据（v11.15.0）
+
+需要**先重启 App** 或**先清空 App 数据**再启动，或者希望包名写在数据表里时，用 `launch` + 移动端模型：
+
+```xml
+<!-- model.xml：只用于启动的移动端模型，不需要元素 -->
+<model name="SettingsApp" driver_type="android"/>
+<model name="PrefsApp" driver_type="ios"/>
+<model name="HmApp" driver_type="harmony"/>
+```
+
+| 数据表 | DataID | app_package | app_activity | restart | clear_data | 说明 |
+|--------|--------|-------------|--------------|---------|------------|------|
+| `SettingsApp` | `A001` | `com.android.settings` | `BLANK` | `否` | `否` | 只启动（已在运行则切到前台） |
+| `SettingsApp` | `A002` | `com.android.settings` | `BLANK` | `是` | `否` | 先结束进程再启动（冷启动） |
+| `SettingsApp` | `A003` | `com.example.app` | `.ui.SplashActivity` | `否` | `是` | 先清除应用数据再启动（回到首次安装状态） |
+
+```xml
+<test_step action="launch" model="SettingsApp" data="A002"/>
+```
+
+字段说明（同一张表所有行字段必须一致，不用的填 `BLANK`）：
+
+| 平台（模型 `driver_type`） | 必填 | 可选 |
+|------|------|------|
+| `android` | `app_package` | `app_activity`：`.Name` = 相对包名；`com.x.ui.Name` = 完整类名原样使用；留空 = 按包名启动默认入口 |
+| `ios` | `bundle_id` | — |
+| `harmony` | `bundle_name` | `ability_name`（留空 = 主 Ability） |
+| `mobile` | 按 `Mobile.Platform` 取上面对应平台的字段 | |
+
+- `restart` / `clear_data` 可省略（= 否）。真值：`true` / `是` / `1` / `yes`；假值：`false` / `否` / `0` / `no` / 空 / `BLANK`；写其他值报参数错误。
+- `clear_data` 会清掉该 App 的**全部本地数据**（登录态、缓存、设置），只对被测 App 使用；清数据本身会结束进程，同时写 `restart` 也只启动一次。
+- **iOS 不支持 `clear_data`**（XCUITest 没有清数据接口），置为真直接报错；需要干净状态请在 GlobalValue 配 `fullReset` 或重装 App。
+- 包名不存在、Activity 写错或未导出（`exported=false`）时步骤失败，错误里带 `am start` 的原文。不确定 Activity 时 `app_activity` 填 `BLANK`，只按包名启动。
 
 ### 14.3 Mobile GlobalValue 配置
 
@@ -3597,7 +3678,7 @@ rodski business debug     <module> --id login_flow --flow F_LOGIN_SUCCESS \
 | 关键字 | 用途 |
 |--------|------|
 | `navigate` | 导航到 URL（无浏览器时自动创建） |
-| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（数据行写 `app_path` / `app_name`）；Web 模型或 model 为空时只接受 http(s) URL，等同 `navigate` |
+| `launch` | 启动桌面应用：`launch <Desktop模型> <DataID>`（数据行写 `app_path` / `app_name`）；移动端模型数据行写 `app_package` / `bundle_id` / `bundle_name`，可选 `restart` / `clear_data`（v11.15.0）；Web 模型或 model 为空时只接受 http(s) URL，等同 `navigate` |
 | `close` | 关闭浏览器 |
 | `type` | UI 批量输入（PC/移动端统一） |
 | `verify` | 批量验证（UI + 接口 + DB）；UI 模型自动重试到期望值，支持 `$count` / `$exists` / `$visible` 等原生断言（v11.6.0） |

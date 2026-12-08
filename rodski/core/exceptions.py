@@ -30,6 +30,8 @@ class SKIError(Exception):
     
     error_code: str = "SKI000"
     error_level: str = "ERROR"  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+    # 已经完整写进 message 的 details 键：str(e) 不再重复输出（to_dict 仍保留）
+    _message_only_detail_keys: tuple = ()
     
     def __init__(
         self, 
@@ -46,6 +48,8 @@ class SKIError(Exception):
         parts = [f"[{self.error_code}] {self.message}"]
         if self.details:
             for key, value in self.details.items():
+                if key in self._message_only_detail_keys:
+                    continue
                 parts.append(f"  {key}: {value}")
         return "\n".join(parts)
     
@@ -75,6 +79,11 @@ class ConfigFileNotFoundError(ConfigurationError):
 class InvalidConfigError(ConfigurationError):
     """无效配置"""
     error_code = "SKI102"
+
+
+class SecretDecryptError(ConfigurationError):
+    """v11.15.0（SREQ-012 C-3）：ENC:v1: 密文缺密钥 / 解密失败。信息不含密文与明文。"""
+    error_code = "SKI103"
 
 
 # ── 解析错误 ──────────────────────────────────────────────────
@@ -125,6 +134,7 @@ class ModelParseError(ParseError):
 class DataParseError(ParseError):
     """数据解析错误"""
     error_code = "SKI203"
+    _message_only_detail_keys = ("problems", "total")
 
 
 class DuplicateCaseIdInFileError(ParseError):
@@ -172,6 +182,8 @@ class XmlSchemaValidationError(ParseError):
     """XML 实例不符合对应 XSD Schema 约束"""
 
     error_code = "SKI204"
+    # v11.15.0（GitLab rodski#2）：逐条错误已写进 message，str(e) 不再把它们重复两遍
+    _message_only_detail_keys = ("validation_errors", "problems")
 
     def __init__(
         self,
@@ -226,6 +238,7 @@ ERROR_CODE_MAP = {
     "SKI001": ConfigurationError,
     "SKI101": ConfigFileNotFoundError,
     "SKI102": InvalidConfigError,
+    "SKI103": SecretDecryptError,
     "SKI200": ParseError,
     "SKI201": CaseParseError,
     "SKI202": ModelParseError,

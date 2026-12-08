@@ -21,6 +21,8 @@ AI 首轮写 RodSki 用例最常踩的坑。本表与 `rodski capabilities` 输�
 | `waittime_ms` | `WaitTime=1` 当成 1 秒；用例到处写 `wait 1/2` 等异步数据 | `DefaultValue.WaitTime` 与 `<cases step_wait>` 单位都是**毫秒**、作用于每一步；新模块写 `0`，异步交给自动等待 `DefaultValue.AutoWait`（毫秒，不设置默认 10000、`0` = 关闭；作用于 `type` 每个字段、`verify`、`get`、`clear` 等所有查找测试对象的步骤，元素出现即继续）。旧值 ≤30 暂按秒兼容并告警 | WARNING |
 | `native_assert_over_evaluate` | `evaluate` 里 `querySelectorAll(...).length` / `location.pathname` 断言，选择器失效时静默通过 | `_verify` 字段填 `{"$count": 10}` / `{"$count_gte": 1}` / `{"$exists": true}` / `{"$visible": true}`；URL/标题用 `<location type="page">url\|title\|path</location>` 元素 + 普通 `verify`；0 匹配按实际 0 判定 | WARNING |
 | `ui_atomic_in_data` | 写 `<test_step action="click">` | `click/hover/select` 等是 `type` 数据表字段值，不是关键字 | — |
+| `mobile_launch_restart` | 移动端要重启 / 清数据时用 `run` 脚本调 adb；或以为 v11.15.0 前的移动端 `launch` 能用（空操作、静默成功） | 移动端模型 + `launch <模型> <DataID>`，数据行写 `app_package`（iOS `bundle_id`、鸿蒙 `bundle_name`），可选 `app_activity` / `restart` / `clear_data`（是/否）；iOS 不支持 `clear_data`（RodSki ≥ 11.15.0） | — |
+| `plaintext_password` | `globalvalue.xml` / 数据表的 `password` / `pwd` / `密码` 字段写明文 | `rodski secret encrypt`（stdin 或交互输入）生成 `ENC:v1:...` 填进 globalvalue，数据表写 `GlobalValue.组.Password` 引用（或直接填密文）；执行机配 `RODSKI_SECRET_KEY`，`rodski secret check <module>` 检查能否解密；日志 / 结果 / 报告中明文自动替换为 `***`（RodSki ≥ 11.15.0） | WARNING |
 
 改期望值直接用 `rodski data set <module> <table> <data_id> field=value`（另有 `data add-row` / `data delete-row`，新增行须给全字段），不需要改 XML 再 `data import`。
 
