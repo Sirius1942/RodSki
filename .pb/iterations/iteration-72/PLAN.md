@@ -27,5 +27,6 @@
 - 全量单测：3379 passed、3 skipped、1 xfailed。
 - 合入 main 后 `python3 rodski/selftest.py`：3380 passed、2 skipped、1 xfailed（2026-12-08）。
 - 工厂 beta：测试工厂 1.0.11.1 用本机 11.15.0 wheel 验证通过（流水线 27236）。
+- 发布门禁 `rodski-agent/tests/release/`：5 passed、2 failed（`test_no_internal_urls_in_tracked_files`、`test_gitignore_completeness`），均为历史遗留、非本版本引入，Owner 2026-12-08 接受，照常发布。
 - 真机与本机端到端结论见 CHANGELOG [11.15.0]「验证」。
 - rodski-system-test 验收用例未补（待 Owner 决定是否随发布补充）。
