@@ -1,7 +1,7 @@
 # Changelog
 
 
-## [11.15.0] - 未发布
+## [11.15.0] - 2026-12-08
 
 ### Added：移动端 `launch`（GitLab rodski#1）
 
@@ -37,6 +37,7 @@
 - 单测：全量通过（见提交说明）；新增 `test_mobile_launch.py`、`test_error_messages_v1115.py`、`test_secret_store.py`。
 - 真机（Android，Appium 3.4.2）：`com.android.settings` 启动 / 完整类名 Activity / restart（pid 变化）通过；`clear_data` 仅在 Appium 辅助应用 `io.appium.settings` 上验证（不对含个人数据的应用清数据）；不存在的 Activity 报错带原因。
 - 本机端到端（接口模块，globalvalue 放 `ENC:v1:` 密码）：有密钥时登录成功、日志 / 结果 / JSON / 报告中搜不到明文；无密钥时只有引用密码的步骤报 SKI103，其他用例通过。
+- 工厂 beta 联调：测试工厂 1.0.11.1 用本机构建的 11.15.0 wheel 在 beta 验证通过（流水线 27236）；Owner 2026-12-08 授权发布 PyPI。
 
 ## [11.14.0] - 2026-12-06
 

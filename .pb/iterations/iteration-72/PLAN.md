@@ -2,7 +2,7 @@
 
 **分支**: fix/case-center-issues-1-3（worktree `~/Projects/rodski-wt/cc-issues`，基于 v11.14.0 edf75c4）
 **来源**: GitLab a02267/rodski issue #1 #2 #3；rodski-solution SREQ-012 / SSPEC-012（C-1～C-3、CLI、lint R-4）
-**状态**: 开发完成、本地全量单测通过；未推送、未打 tag（须 Owner 确认）
+**状态**: 已发布 v11.15.0（2026-12-08，Owner 授权）：`--no-ff` 合入 main、tag v11.15.0、PyPI 发布
 
 ## 核心约束对照
 
@@ -25,5 +25,7 @@
 ## 验收
 
 - 全量单测：3379 passed、3 skipped、1 xfailed。
+- 合入 main 后 `python3 rodski/selftest.py`：3380 passed、2 skipped、1 xfailed（2026-12-08）。
+- 工厂 beta：测试工厂 1.0.11.1 用本机 11.15.0 wheel 验证通过（流水线 27236）。
 - 真机与本机端到端结论见 CHANGELOG [11.15.0]「验证」。
 - rodski-system-test 验收用例未补（待 Owner 决定是否随发布补充）。
