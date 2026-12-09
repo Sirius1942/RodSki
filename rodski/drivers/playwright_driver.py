@@ -927,22 +927,47 @@ class PlaywrightDriver(BaseDriver):
 
         dialog 返回最近一次原生弹窗的文本（由弹窗处理逻辑写入 ``_last_dialog_text``），
         从未出现弹窗时返回 None。
+
+        v11.15.1（RS-011）：url / path 读页面当前地址，dialog 读取前先与页面往返一次，
+        见 :meth:`_live_location_href`。title 本身就是 Playwright 调用，不受影响。
         """
         from urllib.parse import urlparse
         self._check_driver_alive()
         if name == "dialog":
+            # 弹窗事件要等下一次 Playwright 调用才派发到 _on_dialog；verify 两轮之间只 sleep，
+            # 不往返一次就一直读到旧值（未启动浏览器时不为此启动）
+            if self.page is not None:
+                self._live_location_href()
             getter = getattr(self, "get_last_dialog_text", None)
             if callable(getter):
                 return getter()
             return getattr(self, "_last_dialog_text", None)
         self._ensure_browser()
         if name == "url":
-            return self.page.url
+            return self._live_location_href()
         if name == "path":
-            return urlparse(self.page.url).path
+            return urlparse(self._live_location_href()).path
         if name == "title":
             return self.page.title()
         raise DriverError(f"不支持的 page 属性: {name}（只能是 url / title / path / dialog）")
+
+    def _live_location_href(self) -> str:
+        """页面当前地址（v11.15.1 RS-011）。
+
+        ``page.url`` 是 Playwright 本地缓存：同步 API 只在调用 Playwright 方法期间处理浏览器事件，
+        单页应用 ``history.replaceState`` / ``pushState`` 之后若调用方只 ``time.sleep``（verify 轮询、
+        wait 关键字），``page.url`` 会一直停在旧地址。改为 ``evaluate("location.href")`` 与页面往返一次，
+        既拿到当前地址，也让挂起的事件（导航、弹窗）先派发。导航中执行上下文被销毁等读取失败时
+        回退 ``page.url``（往返已处理完挂起事件，值是最新的），不在这里新增报错。
+        """
+        page = self.page
+        try:
+            href = page.evaluate("() => location.href")
+            if isinstance(href, str) and href:
+                return href
+        except Exception as e:
+            logger.debug(f"evaluate location.href 失败，回退 page.url: {e}")
+        return page.url
 
     # ── v11.6.0 (C1) 原生弹窗 alert / confirm / prompt ─────────────────
 
