@@ -1,6 +1,20 @@
 # Changelog
 
 
+## [11.15.1] - 未发布
+
+### Fixed：verify 只断言 page 属性时自动等待读到跳转前的地址（RS-011）
+
+- 现象：单页应用点击后在异步回调里 `history.replaceState`（如 vue-router `router.replace`），紧接着 `verify` 只含 `<location type="page">path</location>`（或 `url`）的模型，AutoWait 内每轮都读到跳转前的地址，判失败。11.10.0 起即有（rodski-solution SREQ-013 验收 ACC-CC-CO-011 发现）。
+- 原因：Playwright 同步 API 只在调用 Playwright 方法期间处理浏览器事件，`page.url` 是本地缓存；verify 两轮之间只 `time.sleep`，不调用任何 Playwright 方法，`page.url` 不会刷新。`page=dialog` 同理：延迟出现的弹窗事件派发不到处理器，弹窗文本一直是空。
+- 修复：`PlaywrightDriver.get_page_property` 的 `url` / `path` 改读 `page.evaluate("location.href")`，导航中执行上下文被销毁等读取失败时回退 `page.url`；`dialog` 读取前先与页面往返一次（未启动浏览器时不为此启动）。`title` 本来就是 Playwright 调用，不受影响。关键字语义、`result.xsd` 不变。
+- 此前的绕过写法（在 page 断言前先断言一个 DOM 元素）不再需要，保留也不影响结果。
+
+### 验证
+
+- 新增 `tests/integration/test_rs011_page_property_refresh.py`（真实 headless Chromium + 本地 HTTP 服务，6 例：verify path / url / title / dialog，及读取前只 sleep 的 path / dialog）：修复前 5 例失败（title 通过），修复后全部通过；`test_v116_verify_assertions.py` 新增 4 例单测（读 location.href、evaluate 失败回退、dialog 先往返、无页面不启动浏览器）。
+- 全量单测：3389 passed、2 skipped、1 xfailed；另 1 例 `test_import_identity` 只在 worktree 内失败（editable 安装指向主 checkout，未改动代码同样失败），与本修复无关。
+
 ## [11.15.0] - 2026-12-08
 
 ### Added：移动端 `launch`（GitLab rodski#1）

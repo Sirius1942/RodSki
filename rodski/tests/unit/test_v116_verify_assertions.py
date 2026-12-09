@@ -245,6 +245,46 @@ class TestPageLocator:
         d._last_dialog_text = "确认删除?"
         assert d.get_page_property("dialog") == "确认删除?"
 
+    def test_playwright_page_url_reads_live_location(self):
+        """RS-011：url / path 读 location.href（page.url 是缓存，SPA replaceState 后可能是旧值）。"""
+        d = PlaywrightDriver(headless=True)
+        d.browser = object()
+        d.page = MagicMock()
+        d.page.url = "http://x/select-company?next=/"
+        d.page.evaluate.return_value = "http://x/projects?tab=all"
+        assert d.get_page_property("path") == "/projects"
+        assert d.get_page_property("url") == "http://x/projects?tab=all"
+        d.page.evaluate.assert_called_with("() => location.href")
+
+    def test_playwright_page_url_falls_back_when_evaluate_fails(self):
+        """导航中执行上下文被销毁等 evaluate 失败时回退 page.url，不新增报错。"""
+        d = PlaywrightDriver(headless=True)
+        d.browser = object()
+        d.page = MagicMock()
+        d.page.url = "http://x/projects"
+        d.page.evaluate.side_effect = Exception("Execution context was destroyed")
+        assert d.get_page_property("path") == "/projects"
+        assert d.get_page_property("url") == "http://x/projects"
+
+    def test_playwright_dialog_pumps_events_before_read(self):
+        """RS-011：读 dialog 前先与页面往返一次，让挂起的弹窗事件派发到处理器。"""
+        d = PlaywrightDriver(headless=True)
+        d.browser = object()
+        d.page = MagicMock()
+
+        def _evaluate(_expr):
+            d._last_dialog_text = "已切换公司"  # 模拟往返期间派发的 dialog 事件
+            return "http://x/projects"
+
+        d.page.evaluate.side_effect = _evaluate
+        assert d.get_page_property("dialog") == "已切换公司"
+
+    def test_playwright_dialog_without_page_does_not_start_browser(self):
+        d = PlaywrightDriver(headless=True)
+        d._ensure_browser = MagicMock(side_effect=AssertionError("不应为读 dialog 启动浏览器"))
+        assert d.page is None
+        assert d.get_page_property("dialog") is None
+
     def test_playwright_count_in_nested_frame(self):
         d = PlaywrightDriver(headless=True)
         d.browser = object()
