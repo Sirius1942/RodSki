@@ -81,7 +81,8 @@ product/
         │   └── model.xml
         ├── fun/
         ├── data/
-        │   ├── data.sqlite
+        │   ├── _tables.csv + <表名>.csv   (CSV，v11.16.0 起推荐)
+        │   ├── data.sqlite              (旧格式，与 CSV 二选一)
         │   └── globalvalue.xml
         └── result/
 ```
@@ -91,7 +92,7 @@ product/
 - `product` 必须保持为最顶层产品根目录。
 - 每个测试模块包含 `case/`、`model/`、`fun/`、`data/`、`result/`。
 - `model.xml` 是唯一模型文件名。
-- `data/data.sqlite` 是唯一固定测试数据文件。
+- 数据表按模块二选一：CSV（`data/_tables.csv` + `<表名>.csv`，v11.16.0 起推荐、`rodski init` 默认）或 `data/data.sqlite`（旧格式）；同一模块两者不能同时存在（`data_format_mixed`）。
 - `data/globalvalue.xml` 保持为独立 XML 文件。
 - `data.xml` 和 `data_verify.xml` 在 v6 已废弃；发现后使用 `"$RODSKI" data import <module>` 迁移，不要加载。
 
@@ -216,7 +217,7 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 
 ## SQLite 数据
 
-所有测试数据都在 `data/data.sqlite` 中。底层逻辑使用 RodSki 的 EAV 元数据表，但行为基于逻辑表。
+所有测试数据在数据表中（CSV 的 `_tables.csv` + `<表名>.csv`，或旧格式 `data.sqlite`）。底层逻辑使用 RodSki 的 EAV 元数据表，CSV 与四张元表一一对应，行为基于逻辑表，两种格式运行时一致。
 
 - 输入逻辑表名等于模型名。
 - 验证逻辑表名是 `{ModelName}_verify`。
@@ -309,7 +310,7 @@ welcomeMsg=欢迎, admin
 
 - `QuerySQL` 是数据库模型。
 - 数据库模型的 `connection` 映射到 `globalvalue.xml` 组。
-- SQL 行位于 `data.sqlite` 中的 `QuerySQL` 逻辑表。
+- SQL 行位于数据表（CSV `QuerySQL.csv` 或 `data.sqlite`）中的 `QuerySQL` 逻辑表。
 - 同一逻辑表不要混用字段集合不兼容的行。
 
 ## 视觉定位

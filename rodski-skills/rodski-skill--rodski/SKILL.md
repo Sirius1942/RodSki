@@ -1,6 +1,6 @@
 ---
 name: rodski
-description: 用于 RodSki 框架源码、XML 活文档协议、关键字实现、XSD schema、CLI、视觉/Desktop/API/DB 能力和 demo 验收链路。处理 RodSki 用例、model.xml、business/*.xml、data.sqlite/globalvalue.xml、plan/*.xml 或 TEST_CASE_WRITING_GUIDE.md 合规任务时，优先使用 rodski-case-writer。
+description: 用于 RodSki 框架源码、XML 活文档协议、关键字实现、XSD schema、CLI、视觉/Desktop/API/DB 能力和 demo 验收链路。处理 RodSki 用例、model.xml、business/*.xml、数据表（CSV 或 data.sqlite）/globalvalue.xml、plan/*.xml 或 TEST_CASE_WRITING_GUIDE.md 合规任务时，优先使用 rodski-case-writer。
 ---
 
 # RodSki
@@ -11,7 +11,7 @@ RodSki 是面向 AI Agent 的确定性执行引擎与 XML 协议层。Agent 负�
 
 ## 任务边界
 
-如果目标是编写、修改、审查或校验 RodSki 用例、`case/*.xml`、`model/model.xml`、`data/data.sqlite`、`data/globalvalue.xml`、`plan/*.xml` 或 `business/*.xml`，优先使用 `rodski-case-writer`。本 skill 主要服务 RodSki 框架源码、协议、schema、关键字实现、CLI 能力和 demo 验收链路。
+如果目标是编写、修改、审查或校验 RodSki 用例、`case/*.xml`、`model/model.xml`、数据表（CSV `data/_tables.csv` + `<表名>.csv` 或旧格式 `data/data.sqlite`）、`data/globalvalue.xml`、`plan/*.xml` 或 `business/*.xml`，优先使用 `rodski-case-writer`。本 skill 主要服务 RodSki 框架源码、协议、schema、关键字实现、CLI 能力和 demo 验收链路。
 
 ## 规范来源
 
@@ -180,7 +180,7 @@ RODSKI="${RODSKI_BIN:-$(command -v rodski)}"
 
 - RodSki 只做确定性执行引擎；不要把 Agent 规划、对话管理或策略编排放进 RodSki。
 - 用例编写细则以目标仓库的 `TEST_CASE_WRITING_GUIDE.md`、`rodski-case-writer`、当前 CLI/XSD 为准；本 skill 不复制完整规则，避免多处漂移。
-- 保持三元模型：Case 编排动作，Model 定义元素/API/DB 字段，数据进入 `data/data.sqlite`，全局变量只放 `data/globalvalue.xml`。
+- 保持三元模型：Case 编排动作，Model 定义元素/API/DB 字段，数据进入数据表（CSV `data/_tables.csv` + `<表名>.csv` 或旧格式 `data/data.sqlite`，按模块二选一、不能混用；`rodski data format` / `data convert` 可识别与互转），全局变量只放 `data/globalvalue.xml`。
 - 受支持关键字、定位器类型、特殊值的权威清单以 `rodski capabilities` 为准；本文档与 `references/` 出现的关键字名单只是示例和常见幻觉提示，不是完整白名单。API 测试使用 `send` + `verify`；UI 批量输入和原子动作使用 `type` + 数据行；不要新增 `http_get`、`assert_json`、`vision_click`、`clipboard` 等第二套关键字。
 - 业务模型（`business/*.xml`）只描述节点、条件边和 flow；`<business_call>` 是 Case 元素不是关键字，节点步骤复用现有关键字。`flow` 只做断言、不能强制选边；边条件只允许白名单 AST，不得引入 `eval`。数据表固定为 `<id>` / `<id>_verify` 普通表。改动需同步 `business.xsd`、`case.xsd`、`CORE_DESIGN_CONSTRAINTS.md` §2.7 和 `TEST_CASE_WRITING_GUIDE.md` 第 17 章。
 - Web/Mobile 导航用 `navigate`；Desktop 启动或切换用 `launch` 前必须确认当前 guide、CLI help、XSD、可选 capabilities 输出和 dry-run 一致。若它们冲突，报告冲突并以 dry-run 结果为准。

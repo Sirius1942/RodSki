@@ -8,7 +8,7 @@ v7.3.0 补全了 iOS 原生自动化支持。核心原则：
 
 - **关键字层平台无关**：`type / verify / navigate / wait / close` 在 iOS 上与 Android 语义完全一致
 - **平台差异只在 model.xml 中**：通过 `driver_type="mobile"` + 定位器 `platform` 属性区分
-- **数据层完全复用**：`data.sqlite` 与平台无关，Android/iOS 共用同一份数据
+- **数据层完全复用**：数据表（CSV 或 `data.sqlite`）与平台无关，Android/iOS 共用同一份数据
 
 ### 15.2 driver_type="mobile"
 

@@ -1,12 +1,12 @@
 # Skill 参考文档
 
-**版本**: v11.14.0
-**日期**: 2026-12-03
+**版本**: v11.16.0
+**日期**: 2026-12-17
 **目标读者**: AI Agent
 
 > 本文是常用关键字的速查。关键字共 17 个（另有兼容项 `check`，等同 `verify`），完整清单与语义以 TEST_CASE_WRITING_GUIDE §3.6、§8 和 CORE_DESIGN_CONSTRAINTS §5 为准。
 >
-> 文中 `<datatable>` / `<row>` / `<field>` 只用于示意数据行内容。测试数据实际存放在 `data/data.sqlite`（用 `rodski data add-row` / `rodski data set` 写入），`data.xml` 已废弃。
+> 文中 `<datatable>` / `<row>` / `<field>` 只用于示意数据行内容。测试数据实际存放在 CSV（`data/_tables.csv` + `<表名>.csv`，推荐）或 `data/data.sqlite`（旧格式，同一模块二选一），用 `rodski data add-row` / `rodski data set` 写入，`data.xml` 已废弃。
 
 ---
 
@@ -208,7 +208,7 @@
   `${Return[-1]}` 仍指 send 的响应。
 - 读回变量用 `${key}`、`get | | key`，或 `context.named`。
 - `random` / `date` / `timestamp*` 属**数据生成类**，写在 `set` 的 `data` 里会报错
-  （会让用例不可复现）。这类数据放 `data.sqlite` 字段值中。
+  （会让用例不可复现）。这类数据放数据表（CSV 或 `data.sqlite`）字段值中。
 
 ---
 
@@ -329,7 +329,7 @@ key 不存在会抛 `InvalidParameterError`。
 ```
 
 ```xml
-<!-- 数据（data.sqlite 中 NotepadApp 表，示意） -->
+<!-- 数据（数据表 CSV 或 data.sqlite 中 NotepadApp 表，示意） -->
 <datatable name="NotepadApp">
   <row id="A001">
     <field name="app_path">notepad.exe</field>

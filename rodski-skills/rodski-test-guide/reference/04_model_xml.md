@@ -301,7 +301,7 @@ model.xml 元素 name  ===  数据表 XML 的 field name
 ```
 
 ```xml
-<!-- data.sqlite 中的 Login 表 -->
+<!-- 数据表（CSV 的 Login.csv 或 data.sqlite 中的 Login 表） -->
 <datatable name="Login">
   <row id="L001" remark="有效">
     <field name="username">admin</field>     ← name 与 model 一致

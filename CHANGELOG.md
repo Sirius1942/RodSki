@@ -1,6 +1,35 @@
 # Changelog
 
 
+## [11.16.0] - 未发布（草稿，待 Owner 确认发布）
+
+> 对应 rodski-solution SSPEC-019《Git 作为用例真源》C-1 / C-2（Confirmed），需求见 `.pb/requirements/REQ-020-csv-datatable.md`、迭代 `.pb/iterations/iteration-74/PLAN.md`。版本号建议 11.16.0（MINOR：新增数据表存储格式与 CLI 子命令；`data.sqlite` 旧模块行为不变，17 个关键字与 `case.xsd` / `model.xsd` / `result.xsd` 不变）。不打 tag、不发布。
+
+### Added：数据表 CSV 格式（C-1）
+
+- 同一模块可在 CSV 与 `data.sqlite` 两种格式中二选一（推荐 CSV，`rodski init` 默认生成 CSV）：
+  - `data/_tables.csv`：表登记，表头固定 `table_name,table_kind,model_name,row_mode,remark`（与 `rs_datatable` 同义，不含 `updated_at`，由 Git 记录）；登记的每张表必须有同名 `<表名>.csv`，多出或缺少文件都是校验错误
+  - `data/<表名>.csv`：首列固定 `DataID`，第二列可选 `_remark`（行备注），其余列为字段，表头顺序即字段顺序；字段名不能以下划线开头；驱动表列名仍为 `表名.基础DataID`，`model_name` 写绑定用例 `文件::用例ID`；行顺序 = 文件顺序（驱动表实例顺序即行顺序）
+  - 值全部是文本，`BLANK` / `NULL` / `NONE`、Return 引用、UI 动作关键字、JSON 操作符、`ENC:v1:` 密文语义不变
+  - 空单元格 = 空字符串（与 sqlite 一致、无损互转）；`rodski data validate` 给出 `empty_cell` 警告，建议改成 `BLANK` / `NULL` / `NONE`
+  - UTF-8、换行 LF；写入不带 BOM，读取兼容 BOM（Excel 另存可读）；RFC 4180 转义（逗号、双引号、换行）
+  - 两种格式加载进内存后的运行时行为完全一致（`DataTableParser`、计划级数据驱动、业务模型、密文扫描、合规检查、`LoadCompiler` 指纹、`case lint` / `model lint` 都走同一数据源抽象）
+- **不混用**：同一模块同时存在 `data/_tables.csv` 与 `data/data.sqlite` 时报错误码 `data_format_mixed`（`DataFormatMixedError`，SKI209），`rodski run` / `--dry-run` / `data validate` 等执行前报错并提示删除其中一份，不按优先级猜；同一项目的不同模块可用不同格式
+- 新增 `rodski data format <module> [--json]`：输出 `csv` / `sqlite` / `none` / `mixed`
+- 新增 `rodski data convert <module> --to csv|sqlite [--check] [--keep-source] [--json]`（转换实现只有这一份）：
+  - 往返校验：表登记、字段顺序、行顺序、值、行备注、驱动表行顺序一致；默认写目标格式并删除原格式（保证模块只剩一种）；`--check` 只校验不写文件；`--keep-source` 仅调试用（留下的模块处于混用状态，不能执行）
+  - 退出码：`0` 成功；`1` 校验失败或往返不一致（输出差异清单，不写文件）；`2` 参数错误、模块不存在、已是目标格式、处于混用状态
+  - `--json` 输出：`{"module","from","to","tables":[{"name","kind","rows","fields"}],"diff":[...],"warnings":[...]}`（失败时附 `"error"`）
+- 现有 `data` 子命令全部支持 CSV：`list` / `schema` / `show` / `query` / `dump` / `validate` / `add-field` / `set` / `add-row` / `create-driver` / `delete-row`；CSV 写操作只改写对应 CSV 文件、保持行顺序与未改行的原文（diff 最小）
+- `rodski init` 默认生成 CSV（`data/_tables.csv`）；`--data-format sqlite` 可选旧格式 `data.sqlite`；`--no-sqlite` 保留但给出废弃警告
+- 文档与 skills 同步：GUIDE §5 / §10.10、CORE §2 / §7 / §11.1、`DATA_FILE_ORGANIZATION`、`AGENT_INTEGRATION`、`SKILL_REFERENCE`、`rodski-skills`（切片、脚本支持 CSV）；`rodski-vscode` 对 CSV 模块给出明确提示（完整 CSV 编辑记为后续项）
+- 校验：`data validate` 新增 `_tables.csv` 与文件一一对应、表头无重复列、每行列数与表头一致、DataID 不重复、UTF-8 编码合法等检查
+
+### 验证
+
+- 新增 `rodski/tests/unit/test_csv_data_tables.py`（54 例）；更新 `test_init_cli.py` / `test_plan_and_init.py` 为 `init` 默认 CSV。
+- 全量测试：`cd rodski && PYTHONPATH=<repo> python3 -m pytest tests -q` → 见提交与回传数字（基线 3390 passed）。
+
 ## [11.15.1] - 2026-12-09
 
 ### Fixed：verify 只断言 page 属性时自动等待读到跳转前的地址（RS-011）

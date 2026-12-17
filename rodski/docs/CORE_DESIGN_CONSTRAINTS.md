@@ -1,7 +1,7 @@
 # RodSki 核心设计约束
 
-**版本**: v11.15.0
-**日期**: 2026-12-07
+**版本**: v11.16.0
+**日期**: 2026-12-17
 
 本文档记录 RodSki 框架的核心设计决策与约束规则，所有后续开发必须遵循。
 
@@ -13,6 +13,7 @@
 
 | 版本 | 日期 | 主要变更 |
 |------|------|---------|
+| v11.16.0 | 2026-12-17 | 数据表 CSV 格式（SSPEC-019 C-1 / C-2，§2.1、§2.4.1、§7.3、§7.8.3、§11.1 同步）：与 `data.sqlite` 并存按模块二选一、推荐 CSV（`data/_tables.csv` + `<表名>.csv`）；同一模块两种同时存在报 `data_format_mixed`（SKI209）；`rodski data` 全部子命令支持 CSV（写操作保持行顺序、diff 最小），新增 `data format` / `data convert`，`rodski init` 默认 CSV（`--data-format sqlite` 旧格式）；两种格式运行时行为一致；17 个关键字、XSD 不变 |
 | v11.15.0 | 2026-12-07 | 移动端 `launch` 实现（GitLab rodski#1，§1.3）：android / ios / harmony / mobile 模型按数据行 `app_package`（iOS `bundle_id`、鸿蒙 `bundle_name`）启动，可选 `app_activity` / `restart` / `clear_data`，iOS 不支持清数据并明确报错，不再静默成功；XSD 报错先给「文件:行号、元素路径、非法值」再给中文原因（rodski#2）；data.sqlite 表列不一致与 `type` 批量输入缺字段报错带模型名 / 元素名 / 列名与修复建议（rodski#3）；密文与脱敏（SREQ-012 / SSPEC-012 C-1～C-3，§4.8 新增）：`ENC:v1:<Fernet token>`、密钥 `RODSKI_SECRET_KEY` → `RODSKI_SECRET_KEY_FILE` → `~/.rodski/secret.key`、使用时解密（SKI103）、明文在日志 / 结果 / 报告中替换为 `***`；`rodski secret gen-key|encrypt|check`；lint R-4 明文密码 WARNING；新增依赖 `cryptography>=41` |
 | v11.14.0 | 2026-12-03 | 鸿蒙 HarmonyOS NEXT 适配（REQ-019 / SREQ-010 / SSPEC-010；17 个关键字、`result.xsd` 不变）：`driver_type` / `Mobile.Platform` / `location@platform` / `--platform` / `gui_agent.platform` 新增 `harmony`，不认识的平台名报「不支持的平台」，不再退回 android（§11.1）；`app://harmony/{bundleName}[/{abilityName}]`（§1.3）；`model.xsd` 新增定位类型 `desc` / `description` / `type`（鸿蒙专用，§2.5.1）；HarmonyDriver（hmdriver2，可选依赖 `rodski[harmony]`）；设备号为 hdc 连接键，只有一台在线时自动选用；gui_step 后鸿蒙连接失效自动重连一次 |
 | v11.13.0 | 2026-11-20 | GUI Agent 集成（REQ-018 / SSPEC-001-D，§25 新增；17 个关键字不变）：`case.xsd` 新增 `<description format="markdown">` 与 `<gui_step title timeout>`，只有描述的用例整条交 gui-agent 执行，`rodski run --by-description` 强制按描述执行；`model.xsd` `driver_type` 新增 `gui_agent`，未知 `driver_type` 加载即报错；感知后端 `gui_agent`（entry point，只在显式指定时使用）；多定位器 E-7 两层兜底（§2.5.4）；`result.xsd` 新增 `judged_by` / `ai_cause` / `agent_trace`；ERROR 计入退出码 1；截图外发须 `GUI_AGENT_ALLOW_SCREENSHOT_EGRESS=1`；能力 `gui-<os>`；`rodski[gui-agent]` 可选依赖 |
@@ -221,19 +222,24 @@ key_press【按键】 / drag【目标】 / scroll / scroll【x,y】
 
 > **版本说明**：v6.0.0 之前，测试数据通过 `data.xml` / `data_verify.xml` 编写；v6.0.0 起完全废弃，统一使用 `data.sqlite`。
 
-**实际实现**：测试数据固定组织在以下文件中：
+**实际实现**（v11.16.0 起两种格式按模块二选一，推荐 CSV；同一模块不能混用）：
 
 ```
-data/data.sqlite       ← 唯一测试数据文件（必须）
+CSV 格式（推荐）：
+data/_tables.csv       ← 表登记（table_name,table_kind,model_name,row_mode,remark）
+data/<表名>.csv        ← 每表一个文件（首列 DataID，可选第二列 _remark，其余为字段）
+data/globalvalue.xml   ← 全局变量（独立）
+旧格式：
+data/data.sqlite       ← 测试数据文件（与 CSV 二选一）
 data/globalvalue.xml   ← 全局变量（独立）
 ```
 
 **约束**：
 - 模型名与逻辑表名（`rs_datatable.table_name`）必须一致（`table_kind='data'` / `'verify'`）
 - `table_kind` 只有三种：`data`（模型输入表）、`verify`（模型期望表，`模型名_verify`）、`driver`（数据驱动表，v11.9.0，见 §7.8）。`driver` 表不对应任何模型，只存 DataID，不得被 `type/send/verify/DB/business_call` 当作数据表读取
-- `data.sqlite` 是唯一测试数据文件；`data.xml` / `data_verify.xml` 已在 v6.0.0 废弃
+- 数据表格式按模块判断：`data/_tables.csv` 存在即 CSV，只有 `data.sqlite` 即 SQLite；两者同时存在报 `data_format_mixed`，不按优先级猜；`data.xml` / `data_verify.xml` 已在 v6.0.0 废弃
 - 若 `data.xml` 或 `data_verify.xml` 存在，运行时报错，必须先执行 `rodski data import <module>` 迁移
-- `globalvalue.xml` 不进入 SQLite，继续独立解析
+- `globalvalue.xml` 不进入数据表，继续独立解析
 
 ### 2.2 验证数据表自动拼接 `_verify` 后缀
 
@@ -242,7 +248,7 @@ verify Login V001 → 自动查找表名为 "Login_verify" 的数据表
 verify LoginAPI V001 → 自动查找表名为 "LoginAPI_verify" 的数据表
 ```
 
-**注意**：验证数据表（`_verify` 后缀）与输入数据表统一存储在 `data.sqlite` 中，`table_kind='verify'`。
+**注意**：验证数据表（`_verify` 后缀）与输入数据表统一存储在同一数据源（CSV 或 `data.sqlite`）中，`table_kind='verify'`。
 
 `verify` 步骤的 `model` 必须写**模型名**（如 `Login`），不能写 `Login_verify`：框架按模型名查找模型定义，`Login_verify` 不是模型，会报"模型不存在"（SKI312）。
 
@@ -262,12 +268,12 @@ Case XML 的 data 属性中，只需要写 DataID，不需要写表名前缀：
 
 模型 XML 中的 `element name` 必须与数据表 XML 中 `<field name="...">` 完全一致（区分大小写），这是 `type`/`send`/`verify` 批量模式的匹配基础。
 
-### 2.4.1 SQLite 数据约束
+### 2.4.1 数据表约束（CSV / SQLite 相同）
 
-- `data.sqlite` 是唯一测试数据文件，v6.0.0 起不再支持 XML 数据文件
-- SQLite 中的同一逻辑表必须显式声明 schema，且所有数据行字段集合完全一致
+- 同一模块只允许一种格式（CSV 或 `data.sqlite`），混用报 `data_format_mixed`；`data.xml` / `data_verify.xml` 已废弃
+- 同一逻辑表必须显式声明 schema，且所有数据行字段集合完全一致（CSV 表头即字段集合，每行列数必须与表头相同）
 - 若 `data.xml` 或 `data_verify.xml` 存在，运行时立即报错，不加载任何数据
-- v6.7.6 起，缺字段不再静默跳过，而是直接报错。必须显式填写 BLANK/NULL/NONE 表示跳过。
+- v6.7.6 起，缺字段不再静默跳过，而是直接报错。必须显式填写 BLANK/NULL/NONE 表示跳过。CSV 空单元格等同空字符串（保证无损互转），`rodski data validate` 给出 `empty_cell` 警告
 - **`rodski data import` 先校验后写入**（v11.8.23，A17）：写库前逐表检查各行字段集合，不一致时逐行报 `[SKI203] 表.行: missing=[...]`，整体不写入 `data.sqlite`，退出码 1。
 - **行级编辑（v11.6.0）**：`rodski data set <module> <table> <data_id> field=value [...]` 修改已有行的字段值；`rodski data add-row` / `rodski data delete-row` 增删行。`set` 只能修改 schema 中已声明的字段（未知字段报错并列出合法字段）；`add-row` 必须提供完整字段集合（缺字段报错并提示填 BLANK/NULL/NONE）。这些命令直接写 `data.sqlite`，不引入任何文本数据源，修改期望值后可直接重跑，无需 `rodski data import`。
 
@@ -1213,7 +1219,8 @@ product/                           ← 产品根目录（顶层）
         │       └── *.py
         ├── data/                  ← 测试数据 + 全局变量
         │   ├── globalvalue.xml    ← 全局变量（固定文件名）
-        │   └── data.sqlite        ← 唯一测试数据文件（必须）
+        │   ├── _tables.csv + <表名>.csv  ← CSV 数据表（推荐，v11.16.0）
+        │   └── data.sqlite        ← 旧格式数据文件（与 CSV 二选一）
         ├── plan/                  ← 测试计划 XML 文件
         │   └── *.xml
         ├── business/              ← 可选：业务模型 XML（v11.4，使用 business_call 时需要）
@@ -1403,9 +1410,9 @@ pre_process → test_case → roaming（可选）→ post_process
 ### 7.3 数据格式约束（v6.0.0）
 
 **固定文件组织**：
-- `data.sqlite` 是唯一测试数据文件（必须）
+- `data.sqlite` 是旧格式数据文件（必须与 CSV 二选一；v11.16.0 起推荐 CSV：`data/_tables.csv` + `<表名>.csv`）
 - `data.xml` / `data_verify.xml` 已废弃；若存在则运行时报错
-- `globalvalue.xml` 独立维护，不进入 SQLite
+- `globalvalue.xml` 独立维护，不进入数据表
 
 **SQLite EAV 元表结构**：
 
@@ -1563,7 +1570,7 @@ model.xml 格式与之前版本保持一致，仅支持完整格式（`<location
 | 测试计划执行范围 | `plan/{测试目的}_{测试类型}.xml` |
 | 用例、场景、步骤定义 | `case/**/*.xml`（支持任意多级子目录，递归发现，见 §6.5） |
 | 模型定义 | `model/model.xml` |
-| 测试数据 | `data/data.sqlite` |
+| 测试数据 | `data/` 下的 CSV（推荐）或 `data/data.sqlite` |
 | 全局变量 | `data/globalvalue.xml` |
 
 **强制约束**：
@@ -1713,7 +1720,7 @@ case XML 中 <case execute="否">
 
 #### 7.8.3 数据驱动表（`table_kind='driver'`）
 
-数据驱动表是**测试计划、测试用例、测试步骤三者的对应关系表**，存放在 `data/data.sqlite`：
+数据驱动表是**测试计划、测试用例、测试步骤三者的对应关系表**，存放在数据表（CSV 或 `data/data.sqlite`，两种格式字段语义相同）：
 
 | 元表 | 含义 |
 |------|------|
@@ -2933,7 +2940,7 @@ GitLab CI / GitHub Actions 的完整接入示例见 `TEST_CASE_WRITING_GUIDE.md`
 |------|------|
 | 用例格式 | XML（`case/**/*.xml`，支持任意多级子目录，v11.5.0 起递归发现，见 §6.5） |
 | 模型格式 | XML（`model/model.xml`） |
-| 数据格式 | SQLite（`data/data.sqlite`，唯一数据文件）；逻辑表 `table_kind` = `data` / `verify` / `driver`（数据驱动表只存 DataID，v11.9.0，见 §7.8.3） |
+| 数据格式 | CSV（推荐，`data/_tables.csv` + `<表名>.csv`）或 SQLite（`data/data.sqlite`），按模块二选一、不得混用（混用报 `data_format_mixed`）；逻辑表 `table_kind` = `data` / `verify` / `driver`（数据驱动表只存 DataID，v11.9.0，见 §7.8.3） |
 | 全局变量 | XML（`data/globalvalue.xml`，`<globalvalue><group><var>`，不进入 SQLite） |
 | 业务模型格式 | XML（可选 `business/*.xml`，符合 `business.xsd`，由 Case 中的 `<business_call>` 调用，见 §2.7） |
 | 测试计划格式 | XML（`plan/*.xml`，每个文件一个测试计划；`<case>` 的 `file` 属性必填，见 §7.7；`kind` = suite / scenario_debug / step_debug / load；`<case data_driven>` 挂载数据驱动表，见 §7.8） |

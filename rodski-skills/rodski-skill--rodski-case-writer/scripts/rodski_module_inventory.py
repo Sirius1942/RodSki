@@ -134,10 +134,76 @@ def inspect_models(module: Path, repo: Path) -> dict[str, Any]:
     }
 
 
+def _inspect_csv_data(module: Path) -> dict[str, Any] | None:
+    """读取 CSV 数据表（v11.16.0）：返回与 SQLite 版相同结构；无 _tables.csv 返回 None。"""
+    import csv
+
+    data_dir = module / "data"
+    tables_file = data_dir / "_tables.csv"
+    if not tables_file.is_file():
+        return None
+    result: dict[str, Any] = {
+        "path": str(tables_file),
+        "format": "csv",
+        "exists": True,
+        "tables": {},
+        "table_count": 0,
+        "row_count": 0,
+        "field_count": 0,
+        "kind_counts": Counter(),
+        "error": "",
+    }
+    try:
+        with open(tables_file, "r", encoding="utf-8-sig", newline="") as f:
+            meta_rows = list(csv.reader(f))
+    except (OSError, csv.Error, UnicodeDecodeError) as exc:
+        result["error"] = str(exc)
+        return result
+    for meta in meta_rows[1:]:
+        if len(meta) < 2 or not meta[0]:
+            continue
+        table_name, kind = meta[0], meta[1]
+        model_name = meta[2] if len(meta) > 2 else table_name
+        row_mode = meta[3] if len(meta) > 3 else "standard"
+        fields: list[str] = []
+        rows: list[str] = []
+        table_path = data_dir / f"{table_name}.csv"
+        if table_path.is_file():
+            try:
+                with open(table_path, "r", encoding="utf-8-sig", newline="") as f:
+                    table_rows = list(csv.reader(f))
+                if table_rows:
+                    header = table_rows[0]
+                    fields = header[1:]
+                    if fields and fields[0] == "_remark":
+                        fields = fields[1:]
+                    rows = [r[0] for r in table_rows[1:] if r and r[0]]
+            except (OSError, csv.Error, UnicodeDecodeError) as exc:
+                result["error"] = str(exc)
+        result["tables"][table_name] = {
+            "model_name": model_name,
+            "kind": kind,
+            "row_mode": row_mode,
+            "fields": fields,
+            "rows": rows,
+        }
+        result["kind_counts"][kind] += 1
+        result["row_count"] += len(rows)
+        result["field_count"] += len(fields)
+    result["table_count"] = len(result["tables"])
+    return result
+
+
 def inspect_data(module: Path) -> dict[str, Any]:
+    csv_result = _inspect_csv_data(module)
+    if csv_result is not None:
+        if (module / "data" / "data.sqlite").is_file():
+            csv_result["error"] = "data_format_mixed: 同时存在 data/_tables.csv 和 data/data.sqlite"
+        return csv_result
     db_path = module / "data" / "data.sqlite"
     result: dict[str, Any] = {
         "path": str(db_path),
+        "format": "sqlite",
         "exists": db_path.exists(),
         "tables": {},
         "table_count": 0,
@@ -337,7 +403,7 @@ def render_text(report: dict[str, Any], limit: int) -> str:
         for path in models["parse_errors"][:limit]:
             lines.append(f"- model XML 解析错误：{path}")
         if data["error"]:
-            lines.append(f"- data.sqlite 错误：{data['error']}")
+            lines.append(f"- 数据表错误（{data.get('format', 'sqlite')}）：{data['error']}")
 
     lines.append("")
     lines.append("交叉引用检查：")

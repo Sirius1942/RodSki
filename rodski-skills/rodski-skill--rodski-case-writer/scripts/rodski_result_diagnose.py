@@ -292,7 +292,7 @@ def infer_edit_surface(summary: dict[str, Any], result_xml: dict[str, Any], log:
         evidence += "\n" + "\n".join(item["text"].lower() for item in log["evidence"][-5:])
     hints: list[str] = []
     if "verify" in evidence:
-        hints.append("verify 失败：先检查 data/data.sqlite 期望行，再检查 model 定位器/取值提取。")
+        hints.append("verify 失败：先检查数据表（data/_tables.csv + <表名>.csv 或 data.sqlite）期望行，再检查 model 定位器/取值提取。")
     if "type" in evidence or "click" in evidence or "locator" in evidence:
         hints.append("UI action/定位失败：检查 model/model.xml 定位器优先级和匹配的数据行动作值。")
     if "send" in evidence or "api" in evidence or "http" in evidence:
@@ -302,7 +302,7 @@ def infer_edit_surface(summary: dict[str, Any], result_xml: dict[str, Any], log:
     if "schema" in evidence or "xsd" in evidence or "parse" in evidence:
         hints.append("schema/解析失败：修改业务数据前先检查 case/model XML 结构。")
     if not hints:
-        hints.append("未推断出具体编辑面；将首个失败步骤映射回 case -> data.sqlite -> model.xml。")
+        hints.append("未推断出具体编辑面；将首个失败步骤映射回 case -> 数据表 -> model.xml。")
     return hints
 
 
@@ -321,22 +321,22 @@ def infer_action_advice(summary: dict[str, Any], result_xml: dict[str, Any], log
 
     advice: list[str] = []
     if action == "verify":
-        advice.append("verify：优先核查 data.sqlite 的 _verify 表期望值，再核查 model.xml 的取值 locator。")
+        advice.append("verify：优先核查数据表的 _verify 表期望值，再核查 model.xml 的取值 locator。")
     elif action == "type":
-        advice.append("type：优先核查 data.sqlite 对应 data row 的动作值，再核查 model.xml locator 与优先级。")
+        advice.append("type：优先核查数据表对应 data row 的动作值，再核查 model.xml locator 与优先级。")
     elif action == "send":
         advice.append("send：优先核查接口 model 字段、请求 data row、以及对应 _verify 表。")
     elif action == "DB":
         advice.append("DB：优先核查 database model、查询 data row、以及 data/globalvalue.xml 连接配置。")
     elif action:
-        advice.append(f"{action}：先从 case step 映射到 data.sqlite，再核查 model.xml 或关键字参数。")
+        advice.append(f"{action}：先从 case step 映射到数据表，再核查 model.xml 或关键字参数。")
 
     if "SKI302" in evidence or "locator" in evidence.lower() or "定位器" in evidence:
         advice.append("定位失败：优先调整 locator priority，删除无效 fallback，避免用 wait 掩盖定位问题。")
     if "SKI313" in evidence or "重试" in evidence or "retry" in evidence.lower():
         advice.append("重试失败：先确认最新截图页面状态，再只修复首个真实失败点。")
     if not advice:
-        advice.append("未识别到具体 action：按 case -> data.sqlite -> model.xml 顺序映射首个失败步骤。")
+        advice.append("未识别到具体 action：按 case -> 数据表 -> model.xml 顺序映射首个失败步骤。")
     return advice
 
 

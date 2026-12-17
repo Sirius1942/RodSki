@@ -246,7 +246,7 @@ case XML 中 <case execute="否">（最高，硬关闭）
 | 角色 | 写什么 |
 |------|-------|
 | 用例 XML | 流程 + **基础 DataID**（照常写，单独运行时就用它们） |
-| 数据驱动表（`data.sqlite`，`table_kind='driver'`） | 每行一个实例；每列 `表名.基础DataID`；单元格写替换后的 DataID 或 `BLANK` |
+| 数据驱动表（CSV `<表名>.csv` 或 `data.sqlite` 中 `table_kind='driver'`） | 每行一个实例（CSV 下行顺序即实例顺序）；每列 `表名.基础DataID`；单元格写替换后的 DataID 或 `BLANK` |
 | 计划 XML | `<case file="..." id="..." data_driven="驱动表名"/>`，只写表名 |
 
 **示例**

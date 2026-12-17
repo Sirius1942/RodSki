@@ -12,7 +12,7 @@
 |------|------|------|
 | 业务模型 | `business/*.xml` | 节点、条件边、合法业务流（路径） |
 | 执行模型 | `model/model.xml` | 节点步骤引用的 UI / 接口 / DB 模型（与普通 Case 相同） |
-| 数据 | `data/data.sqlite` | 业务输入表 `<业务模型id>`、期望表 `<业务模型id>_verify` |
+| 数据 | `data/` 下的 CSV 或 `data/data.sqlite` | 业务输入表 `<业务模型id>`、期望表 `<业务模型id>_verify` |
 | Case | `case/*.xml` | 测试意图：选哪条 flow、用哪行输入、对照哪行期望 |
 
 ### 17.2 目录
@@ -157,7 +157,7 @@ rodski business debug     <module> --id login_flow --flow F_LOGIN_SUCCESS \
 1. 先画业务图：入口 → 动作节点 → 判定点 → 各终点，确认每个分支的判定字段来自真实响应
 2. 写 `business/business.xml`，为每条合法路径定义 flow（至少一条 `basic`）
 3. 运行 `rodski business validate`，再用 `graph --format mermaid` 目视检查
-4. 在 `data.sqlite` 建 `B` / `B_verify` 表，按 flow 准备成对的 DataID
+4. 在数据表（CSV 或 `data.sqlite`）建 `B` / `B_verify` 表，按 flow 准备成对的 DataID
 5. 每条 flow 写一个 Case 的 `<business_call>`，运行后用 `business coverage` 检查覆盖
 
 ---

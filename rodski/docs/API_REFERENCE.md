@@ -239,7 +239,7 @@ v7.1.0 起 RodSki 核心不再直接调用 OmniParser：内置的 OmniParser 客
 | `query` | string | 是 | 模型中定义的查询名称 |
 | 其他字段 | any | 否 | 查询参数（对应模板中的 `:param`） |
 
-> 同一逻辑表所有行的字段集合必须一致（v6.7.6）。两种模式混用一张表时，用不到的 `sql` / `query` 等字段填 `BLANK` / `NULL` / `NONE`：DB 关键字把这三个值和空串都视为未提供。数据行实际存放在 `data/data.sqlite`，上面的 `<datatable>` 只是示意。
+> 同一逻辑表所有行的字段集合必须一致（v6.7.6）。两种模式混用一张表时，用不到的 `sql` / `query` 等字段填 `BLANK` / `NULL` / `NONE`：DB 关键字把这三个值和空串都视为未提供。数据行实际存放在数据表（CSV 的 `<表名>.csv` 或 `data.sqlite`，按模块二选一），上面的 `<datatable>` 只是示意。
 
 ---
 

@@ -107,6 +107,8 @@ rodski [--version] {run,roam,model,config,log,report,docs,data,init,plan,capabil
 "$RODSKI" data dump <module>
 "$RODSKI" data dump <module> --format json
 "$RODSKI" data add-field <module> <table> <field> --default BLANK
+"$RODSKI" data format <module> [--json]
+"$RODSKI" data convert <module> --to csv|sqlite [--check] [--keep-source] [--json]
 ```
 
 `module` 是测试模块目录，通常包含 `case/`、`model/`、`data/`。不要给 `validate` 加未确认的 `--strict`；孤儿数据检查用 `--orphans`（v11.5.0 新增）。`dump` 只读、输出到 stdout、字段/行稳定排序，便于 diff。`add-field`（v11.5.0 新增）为逻辑表新增字段并回填所有已存在行的默认值。
@@ -115,11 +117,12 @@ rodski [--version] {run,roam,model,config,log,report,docs,data,init,plan,capabil
 
 ```bash
 "$RODSKI" init <target>
+"$RODSKI" init <target> --data-format sqlite
 "$RODSKI" init <target> --no-sqlite
 "$RODSKI" init <target> --force
 ```
 
-默认创建 `data.sqlite`。`--no-sqlite` 不推荐，除非用户明确要求兼容非 SQLite 数据形态。
+默认创建 CSV 数据表（`data/_tables.csv`，v11.16.0 起）；`--data-format sqlite` 创建旧格式 `data.sqlite`。`--no-sqlite` 已废弃，除非用户明确要求不建数据表。
 
 ## plan
 

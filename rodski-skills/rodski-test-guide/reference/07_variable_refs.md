@@ -30,7 +30,7 @@ Return 引用**只应出现在数据表 XML 的 field 值中**，不要写在 Ca
 正确做法：
 
 ```xml
-<!-- data.sqlite 中的 UI 验证表 -->
+<!-- 数据表（CSV 或 data.sqlite）中的 UI 验证表 -->
 <datatable name="OrderDetail_verify">
   <row id="V001" remark="验证订单号">
     <field name="orderNo">ORD-20260411-001</field>
@@ -101,7 +101,7 @@ Return 引用**只应出现在数据表 XML 的 field 值中**，不要写在 Ca
 
 <!-- 在后续步骤中使用命名变量 -->
 <test_step action="send" model="OrderAPI" data="O001"/>
-<!-- data.sqlite 中: <field name="_header_Authorization">Bearer ${auth_token}</field> -->
+<!-- 数据表中: <field name="_header_Authorization">Bearer ${auth_token}</field> -->
 ```
 
 **进阶写法（Return 索引）：**
@@ -111,7 +111,7 @@ Return 索引适合步骤紧邻且无歧义的场景：
 ```xml
 <test_step action="send" model="LoginAPI" data="L001"/>
 <test_step action="send" model="OrderAPI" data="O001"/>
-<!-- data.sqlite 中 OrderAPI.O001: <field name="_header_Authorization">Bearer ${Return[-1].token}</field> -->
+<!-- 数据表中 OrderAPI.O001: <field name="_header_Authorization">Bearer ${Return[-1].token}</field> -->
 <!-- 注意：接口 / DB 模型的 _verify 表中不能写 ${Return[-1]}（见 7.4） -->
 ```
 
@@ -146,7 +146,7 @@ Return 索引适合步骤紧邻且无歧义的场景：
 ```
 
 **数据生成类函数（`random` / `date` / `timestamp*`）不能写在 `set` 里** —— 会导致用例
-不可复现（重跑、`loop` 迭代都会重新求值）。这类数据请放在 `data.sqlite` 字段值中：
+不可复现（重跑、`loop` 迭代都会重新求值）。这类数据请放在数据表（CSV 或 `data.sqlite`）字段值中：
 
 ```sql
 -- ✅ 数据表字段值中允许
