@@ -3609,6 +3609,7 @@ product/{项目}/{模块}/
 - `flow` 只是**测试目标和断言**，不会强制选边或跳过节点；实际路径由输入数据和真实业务结果决定
 - 以下任一情况 `business_call` 失败，Case 随之失败：实际路径 ≠ flow 路径；Verify 字段不一致；边条件未唯一命中；节点步骤执行失败
 - 一个 Case 通常只验证一条 flow；覆盖多条路径请写多个 Case（如成功 / 凭据错误 / 账号锁定各一个）
+- 只有 `<business_call>`、没有直接浏览器 `<test_step>` 的用例，按所引用业务模型节点里的步骤决定是否启用浏览器（v11.16.0 修复）：业务模型含 UI 步骤（`navigate` 到网页 / `type` / `verify` 等）启用浏览器；只含接口 `send` / 数据库 `DB` 或移动端 / 桌面端 / gui_agent 步骤时不启用。`navigate` 到 `app://android|ios|harmony` 的移动端 App URI 不启用浏览器
 
 ### 17.8 结果与覆盖率
 

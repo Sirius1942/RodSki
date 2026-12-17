@@ -27,4 +27,5 @@
 
 - 基线（worktree 内，PYTHONPATH 指向 worktree 根）：`cd rodski && PYTHONPATH=<worktree> python3 -m pytest tests -q` → 3390 passed, 2 skipped, 1 xfailed。
 - 完成后全量：见第二轮（Owner 放宽下划线字段后）最新记录。
-- 提交：e4d71cf（代码）、5dd093d（文档/skills/vscode/版本草稿）、387c480（计划流测试）；Owner 放宽下划线字段后的修改见后续提交；未推送、未打 tag、未发布 PyPI。
+- 提交：e4d71cf（代码）、5dd093d（文档/skills/vscode/版本草稿）、387c480（计划流测试）、5546632（下划线字段放宽）、dfb6eb5（文档下划线放宽）等；未推送、未打 tag、未发布 PyPI。
+- 另修 bug（Owner 2026-12-17 报，随 11.16.0 发布）：`rodski run <用例>` 对只含 `business_call` 的用例未启用浏览器，报 `'NoneType' object has no attribute 'navigate'`。根因：`rodski_cli/run.py::_needs_browser` 只扫 `test_step`，不展开业务模型；`ski_run.py` 自 v11.4.0（80d539f）起有业务模型判定，两处分叉；11.14.0→11.15.x 未改两处判定（`git diff v11.14.0 v11.15.1` 的 `run.py` 仅密文脱敏，`ski_run.py` 无变化），11.14.0 可复现同样问题，能用的场景是计划/目录里恰有别的浏览器步骤用例。修复：新增 `core/browser_need.py` 统一判定，`rodski_cli/run.py` 与 `ski_run.py` 都委托它；业务模型步骤按 driver_type 跳过规则；新增 `tests/unit/test_run_business_browser_detection.py` 32 例，更新 `test_ski_run_business_browser_detection.py`；全量 3487 passed / 2 skipped / 1 xfailed。

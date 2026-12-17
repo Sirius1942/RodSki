@@ -30,6 +30,14 @@
 - 新增 `rodski/tests/unit/test_csv_data_tables.py`（54 例）；更新 `test_init_cli.py` / `test_plan_and_init.py` 为 `init` 默认 CSV。
 - 全量测试：`cd rodski && PYTHONPATH=<repo> python3 -m pytest tests -q` → 见提交与回传数字（基线 3390 passed）。
 
+### Fixed：`rodski run` 单用例 / 计划 / 目录路径的 `business_call` 浏览器判定（v11.16.0）
+
+- 现象：用例只含 `<business_call>`（不直接写浏览器 `<test_step>`）、引用的业务模型节点里有浏览器步骤（如 `navigate` / `type` / `click`）时，`rodski run <用例>` 打印“执行模式: 接口 / 浏览器: 未启用”，执行到该步骤报 `'NoneType' object has no attribute 'navigate'`；用 `rodski run @<计划>` 时若同模块 `case/` 里恰好有其他浏览器步骤的用例会被整目录扫描掩盖。
+- 根因：`rodski_cli/run.py` 的 `_needs_browser(case_path, model_path)`（`rodski run` 实际使用）只扫 `root.iter('test_step')`，不展开 `business_call` 引用的 `business/*.xml` 业务模型；而 `ski_run.py` 的 `_needs_browser` 已处理业务模型（v11.4.0 `80d539f` 加入），两处判定从 v11.4.0 起就分叉。11.15.x 期间没有改动这两个函数（`git diff v11.14.0 v11.15.1` 的 `run.py` 仅加密文脱敏、`ski_run.py` 无变化）；Owner 在 11.14.0 复现同样可复现，11.14.0 可用的场景是模块/计划路径下存在其他浏览器步骤用例或使用的旧 `ski_run.py` 入口。
+- 修复：新增 `core/browser_need.py`，全框架唯一一处“是否需要 Web 浏览器”判定；`rodski_cli/run.py::_needs_browser` 与 `ski_run.py::_needs_browser` 都委托给 `browser_need.needs_browser`，普通步骤与业务模型步骤统一按原有 driver_type 跳过规则（`interface` / `database` / 移动端 `android` / `ios` / `harmony` / `mobile` / `gui_agent`、桌面端仅跳过 `launch` / `type` / `verify` / `get` / `get_text` / `clear`、无 model 的 `navigate` 到 `app://android|ios|harmony` 不启用浏览器），`business_call` 按 `ref` 在 `business/*.xml` 的 `business_model@id` 中查找（一个 XML 可含多个业务模型），遍历三阶段（含 `scenario` / `if` / `loop` 内）所有 `business_call`；缺失 / 无效业务 XML 不抛错（由执行阶段报错）。
+- 行为变化说明：`ski_run.py` 原实现对业务模型内浏览器动作不区分模型 `driver_type`（普通步骤却是按 `driver_type` 跳过），收敛后与 `rodski_cli/run.py` 的规则一致（接口模型上的 `navigate` / `click` 不启用浏览器；业务模型用 UI 模型的浏览器动作为需要浏览器）。`test_ski_run_business_browser_detection.py` 已按统一规则更新。
+- 测试：新增 `tests/unit/test_run_business_browser_detection.py`（32 例：只有 business_call 的用例有浏览器步骤需启用；业务模型仅接口 / 数据库 / 移动端 / 桌面端 / gui_agent 不启用；嵌套 scenario / if / loop / pre / post；多业务模型共用 XML；计划与目录路径；`run.handle --dry-run` 输出“浏览器: chromium”）；全量 3487 passed, 2 skipped, 1 xfailed。
+
 ## [11.15.1] - 2026-12-09
 
 ### Fixed：verify 只断言 page 属性时自动等待读到跳转前的地址（RS-011）

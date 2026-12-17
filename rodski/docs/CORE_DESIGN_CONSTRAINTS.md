@@ -686,6 +686,7 @@ pip install rodski[perception-remote]
 6. **可追溯结果**：执行结果必须记录目标 flow、实际路径、输入/期望数据引用及路径/字段断言结果；coverage 只能从正式 Case 结果汇总，不能用模型静态定义冒充执行覆盖。
 7. **目录与表名约定**：业务模型放在测试模块下可选的 `business/*.xml`（`business_model@id` 在模块内唯一）。模型 `B` 的输入表固定为普通 `B`（`table_kind='data'`），期望表固定为 `B_verify`（`table_kind='verify'`）；`expected_path` 是 Verify 表保留字段，与实际路径比较。禁止业务专用元表或额外 `table_kind`。（v11.9.0 的 `driver` 表属于测试计划的数据驱动，Web / 接口 / 业务用例通用，不是业务专用元表，见 §7.8.6。）
 8. **不新增关键字**：`<business_call>` 是 Case 结构元素（与 `scenario`/`if`/`loop` 同级），不属于 SUPPORTED 关键字；节点内步骤必须复用现有 `test_step` 与关键字实现，不得为业务模型另造关键字体系。
+9. **浏览器判定与业务模型一致**（v11.16.0）：`rodski run` 判断是否启用浏览器时，除用例自身的 `test_step` 外，还展开 `<business_call>` 引用的 `business/*.xml`（按 `business_model@id`，含三阶段 / `scenario` / `if` / `loop` 内），对业务模型节点步骤应用与普通步骤相同的 driver_type 跳过规则（唯一实现在 `core/browser_need.py`，`rodski_cli/run.py` 与 `ski_run.py` 共用）。
 9. **确定性分支**：图必须单入口、无环、无不可达节点；多出边节点的每条出边都必须有 `condition`。边条件只允许白名单 AST（比较、`and/or/not`、常量、`${Business.Actual.*}` 等变量），禁止 `eval` 或任意代码。运行时每个节点的出边必须恰好命中 1 条，0 条或多条均失败，不得默认取第一条。
 10. **校验先于副作用**：Schema 校验和图静态校验必须在启动浏览器、调用接口或执行脚本之前完成；定义无效时不得产生任何外部副作用。
 11. **flow 类型**（`business.xsd` `FlowTypeName`，已核实）：`basic`（基本流）/ `alternative`（备选流）/ `exception`（异常流）/ `boundary`（边界流）四种。`business_model@lifecycle`（字符串）与 `@idempotent`（布尔）是 XSD 允许的描述性属性，当前运行时**不读取**。
