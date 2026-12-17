@@ -26,4 +26,5 @@
 ## 结果（开发中）
 
 - 基线（worktree 内，PYTHONPATH 指向 worktree 根）：`cd rodski && PYTHONPATH=<worktree> python3 -m pytest tests -q` → 3390 passed, 2 skipped, 1 xfailed。
-- 新增单测 `tests/unit/test_csv_data_tables.py`（54 例）；全量测试数字见提交与回传。
+- 完成后全量：`cd rodski && PYTHONPATH=<worktree> python3 -m pytest tests -q` → 3450 passed, 2 skipped, 1 xfailed（新增 `tests/unit/test_csv_data_tables.py` 56 例 + init 测试更新）；vscode：`node --test test/unit/*.test.js` 7 passed、`tsc --noEmit` 通过（主工作区 node_modules 临时链接）。
+- 提交：e4d71cf（代码）、5dd093d（文档/skills/vscode/版本草稿）、387c480（计划流测试）；未推送、未打 tag、未发布 PyPI。
