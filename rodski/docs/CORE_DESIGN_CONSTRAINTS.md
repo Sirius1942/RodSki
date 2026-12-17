@@ -686,6 +686,7 @@ pip install rodski[perception-remote]
 12. **期望比较**（`business_model.py` `execute`）：`expect` 行的**每一列**都与实际输出按字符串比较（实际输出可以多于期望列，即按期望列取子集比较）；`expected_path` 列与实际路径（`节点>节点`）比较。BLANK / NULL / NONE 在业务期望表中**不作控制值处理**，会按字面字符串比较。
 13. **节点步骤的关键字校验**：节点内 `test_step@action` 在 `business.xsd` 中是 `xs:string`，当前**没有**在执行前对照 SUPPORTED 校验，写错的关键字要到执行该节点时才报 `UnknownKeywordError`（SKI311），此前节点的副作用已经产生。这违反第 10 条，属当前实现缺陷（待修复）。
 14. 业务 XML 不符合 XSD 时抛 `BusinessModelParseError`（无 SKI 码，见附录 B）。
+15. **浏览器判定与业务模型一致**（v11.15.2）：`rodski run` 判断是否启用浏览器时，除用例自身的 `test_step` 外，还展开 `<business_call>` 引用的 `business/*.xml`（按 `business_model@id`，含三阶段 / `scenario` / `if` / `loop` 内），对业务模型节点步骤应用与普通步骤相同的 driver_type 跳过规则（唯一实现在 `core/browser_need.py`，`rodski_cli/run.py` 与 `ski_run.py` 共用）。
 
 ## 3. 接口测试设计约束
 
