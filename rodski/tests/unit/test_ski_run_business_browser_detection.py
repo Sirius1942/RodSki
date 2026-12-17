@@ -52,7 +52,8 @@ def test_business_call_interface_only_model_does_not_need_browser(tmp_path):
 
 
 @pytest.mark.parametrize("action", ["navigate", "click"])
-def test_business_call_browser_action_in_referenced_model_needs_browser(tmp_path, action):
+def test_business_call_browser_action_with_interface_model_skipped(tmp_path, action):
+    """v11.15.2：统一按 driver_type 跳过规则——接口 / 数据库 / 移动端 / 桌面端 / gui_agent 不启用浏览器。"""
     case_path = _write_case_module(
         tmp_path,
         '<case><business_call ref="checkout" /></case>',
@@ -72,6 +73,29 @@ def test_business_call_browser_action_in_referenced_model_needs_browser(tmp_path
         </business_models>""",
     )
 
+    assert _needs_browser(case_path) is False
+
+
+def test_business_call_browser_action_with_ui_model_needs_browser(tmp_path):
+    case_path = _write_case_module(
+        tmp_path,
+        '<case><business_call ref="checkout" /></case>',
+        '<models><model name="Checkout" type="ui" /></models>',
+    )
+    _write_business_model(
+        case_path,
+        "checkout",
+        """<business_models version="0.1">
+          <business_model id="checkout" name="Checkout" version="1">
+            <nodes><node id="start"><steps>
+              <test_step action="click" model="Checkout" />
+            </steps></node></nodes>
+            <edges><edge from="start" to="start" /></edges>
+            <flows><flow id="all" type="basic" path="start&gt;start" /></flows>
+          </business_model>
+        </business_models>""",
+    )
+
     assert _needs_browser(case_path) is True
 
 
@@ -79,7 +103,7 @@ def test_business_call_ref_matches_model_id_in_shared_business_xml(tmp_path):
     case_path = _write_case_module(
         tmp_path,
         '<case><business_call ref="login_flow" /></case>',
-        '<models><model name="LoginAPI" type="interface" /></models>',
+        '<models><model name="LoginAPI" type="ui" /></models>',
     )
     _write_business_model(
         case_path,
@@ -121,6 +145,12 @@ def test_ordinary_test_step_browser_detection_is_unchanged(tmp_path):
         '<models><model name="AccountAPI" type="interface" /></models>',
     )
 
-    # The business-call-specific interface handling must not change the legacy
-    # unconditional browser-action scan for ordinary case test_step elements.
-    assert _needs_browser(case_path) is True
+    # v11.15.2：统一按 driver_type 跳过规则——接口模型上的 navigate 不启用浏览器（与 rodski_cli.run 一致）。
+    assert _needs_browser(case_path) is False
+
+    ui_case = _write_case_module(
+        tmp_path / "ui",
+        '<case><test_step action="navigate" model="WebPage" /></case>',
+        '<models><model name="WebPage" type="ui" /></models>',
+    )
+    assert _needs_browser(ui_case) is True
