@@ -65,6 +65,7 @@ class DataSchemaValidator:
     def check_sqlite_schema(
         tables: Dict[str, Dict[str, Dict[str, Any]]],
         schemas: Dict[str, List[str]],
+        label: str = "data.sqlite",
     ) -> None:
         problems = DataSchemaValidator.collect_problems(tables, schemas)
         if not problems:
@@ -75,6 +76,6 @@ class DataSchemaValidator:
             message = lines[0]
         else:
             more = f"（只列前 {MAX_PROBLEMS} 处）" if len(problems) > MAX_PROBLEMS else ""
-            message = (f"data.sqlite 有 {len(problems)} 处表 / 行字段不一致{more}:\n"
+            message = (f"{label} 有 {len(problems)} 处表 / 行字段不一致{more}:\n"
                        + "\n".join(f"  - {line}" for line in lines))
         raise DataParseError(message, details={"problems": shown, "total": len(problems)})

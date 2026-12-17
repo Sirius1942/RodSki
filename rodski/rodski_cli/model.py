@@ -127,9 +127,9 @@ def _lint(module: str) -> int:
             except:
                 pass
 
-    # 扫描数据表（data.sqlite 中的逻辑表名可能对应 model）
+    # 扫描数据表（data.sqlite 或 CSV 中的逻辑表名可能对应 model）
     # 注意：这是启发式检查，动态拼接的 model 名无法静态分析
-    if data_dir.is_dir() and (data_dir / "data.sqlite").is_file():
+    if data_dir.is_dir() and ((data_dir / "data.sqlite").is_file() or (data_dir / "_tables.csv").is_file()):
         try:
             from rodski.core.data_table_parser import DataTableParser
             dm = DataTableParser(str(data_dir))

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .sqlite_data_source import SQLiteDataSource
+from .sqlite_data_source import SQLiteDataSource  # noqa: F401  (兼容旧调用方；支持 CSV 的源见 data_format.make_data_source)
 from .xml_schema_validator import RodskiXmlValidator
 
 
@@ -413,7 +413,7 @@ class BusinessModelExecutor:
         model: BusinessModel,
         data_tables: Optional[Mapping[str, Mapping[str, Mapping[str, Any]]]] = None,
         *,
-        data_source: Optional[SQLiteDataSource] = None,
+        data_source: Optional[Any] = None,
         step_runner: Optional[StepRunner] = None,
         max_nodes: int = 100,
     ):
@@ -432,17 +432,23 @@ class BusinessModelExecutor:
     def _no_op_runner(step: BusinessStep, context: Mapping[str, Any]) -> Mapping[str, Any]:
         return {}
 
-    def _validate_data_table_kinds(self, data_source: Optional[SQLiteDataSource]) -> None:
+    def _validate_data_table_kinds(self, data_source: Optional[Any]) -> None:
         if data_source is None:
             return
-        conn = data_source._connect()
-        rows = dict(conn.execute(
-            "SELECT table_name, table_kind FROM rs_datatable WHERE table_name IN (?, ?)",
-            (self.model.input_table, self.model.verify_table),
-        ).fetchall())
-        if rows.get(self.model.input_table) != "data":
+        if hasattr(data_source, "get_table_kind"):
+            kinds = {
+                name: data_source.get_table_kind(name)
+                for name in (self.model.input_table, self.model.verify_table)
+            }
+        else:
+            conn = data_source._connect()
+            kinds = dict(conn.execute(
+                "SELECT table_name, table_kind FROM rs_datatable WHERE table_name IN (?, ?)",
+                (self.model.input_table, self.model.verify_table),
+            ).fetchall())
+        if kinds.get(self.model.input_table) != "data":
             raise BusinessModelExecutionError(f"Missing ordinary data table {self.model.input_table!r}")
-        if rows.get(self.model.verify_table) != "verify":
+        if kinds.get(self.model.verify_table) != "verify":
             raise BusinessModelExecutionError(f"Missing ordinary verify table {self.model.verify_table!r}")
 
     def execute(self, flow_id: str, input_data_id: str, expect_data_id: str) -> BusinessModelResult:

@@ -131,8 +131,9 @@ class DriverTable:
 
 @dataclass
 class DataCatalog:
-    """一个 data.sqlite 的元信息：表类型、DataID 集合、行备注；驱动表按需整表读取。"""
+    """一个数据表存储（data.sqlite 或 CSV）的元信息：表类型、DataID 集合、行备注；驱动表按需整表读取。"""
     db_path: Path
+    data_format: str = "sqlite"
     kinds: Dict[str, str] = field(default_factory=dict)
     table_meta: Dict[str, Tuple[str, str]] = field(default_factory=dict)   # name -> (model_name, remark)
     row_ids: Dict[str, Set[str]] = field(default_factory=dict)
@@ -141,41 +142,109 @@ class DataCatalog:
 
     def driver(self, name: str) -> DriverTable:
         if name not in self._drivers:
-            conn = sqlite3.connect(str(self.db_path))
-            try:
-                columns = [r[0] for r in conn.execute(
-                    "SELECT field_name FROM rs_datatable_field WHERE table_name = ? "
-                    "ORDER BY field_order, field_name", (name,))]
-                rows: Dict[str, DriverRow] = {}
-                order: List[str] = []
-                for data_id, remark in conn.execute(
-                        "SELECT data_id, COALESCE(remark, '') FROM rs_row WHERE table_name = ? ORDER BY rowid", (name,)):
-                    rows[data_id] = DriverRow(data_id, remark, {})
-                    order.append(data_id)
-                for data_id, field_name, value in conn.execute(
-                        "SELECT data_id, field_name, field_value FROM rs_field WHERE table_name = ?", (name,)):
-                    if data_id in rows:
-                        rows[data_id].cells[field_name] = value
-            finally:
-                conn.close()
+            if self.data_format == "csv":
+                try:
+                    from .csv_data_source import CsvDataSource
+                except ImportError:  # pragma: no cover
+                    from rodski.core.csv_data_source import CsvDataSource  # type: ignore
+                info = CsvDataSource(str(Path(self.db_path).parent)).load_table_file(name)
+                columns = list(info["fields"])
+                rows = [
+                    DriverRow(data_id, info["remarks"].get(data_id, ""), dict(info["rows"][data_id]))
+                    for data_id in info["order"]
+                ]
+            else:
+                conn = sqlite3.connect(str(self.db_path))
+                try:
+                    columns = [r[0] for r in conn.execute(
+                        "SELECT field_name FROM rs_datatable_field WHERE table_name = ? "
+                        "ORDER BY field_order, field_name", (name,))]
+                    rows_by_id: Dict[str, DriverRow] = {}
+                    order: List[str] = []
+                    for data_id, remark in conn.execute(
+                            "SELECT data_id, COALESCE(remark, '') FROM rs_row WHERE table_name = ? ORDER BY rowid", (name,)):
+                        rows_by_id[data_id] = DriverRow(data_id, remark, {})
+                        order.append(data_id)
+                    for data_id, field_name, value in conn.execute(
+                            "SELECT data_id, field_name, field_value FROM rs_field WHERE table_name = ?", (name,)):
+                        if data_id in rows_by_id:
+                            rows_by_id[data_id].cells[field_name] = value
+                finally:
+                    conn.close()
+                rows = [rows_by_id[d] for d in order]
             model_name, remark = self.table_meta.get(name, ("", ""))
-            self._drivers[name] = DriverTable(name, model_name, remark, columns, [rows[d] for d in order])
+            self._drivers[name] = DriverTable(name, model_name, remark, columns, rows)
         return self._drivers[name]
 
 
-_CATALOG_CACHE: Dict[Tuple[str, int], DataCatalog] = {}
+_CATALOG_CACHE: Dict[Tuple[str, str], DataCatalog] = {}
 
 
-def load_catalog(db_path: Path) -> DataCatalog:
-    db_path = Path(db_path).resolve()
-    if not db_path.is_file():
-        raise DataDrivenError([f"数据文件不存在: {db_path}"])
-    key = (str(db_path), db_path.stat().st_mtime_ns)
+def _module_data_dir(module_dir: Path) -> Path:
+    """接受模块目录或 data 目录，统一返回 `<module>/data`。"""
+    module_dir = Path(module_dir)
+    if module_dir.name == "data":
+        return module_dir
+    return module_dir / "data"
+
+
+def load_catalog(path: Path) -> DataCatalog:
+    """读取数据表元信息；path 可以是 `data.sqlite` 文件（兼容旧调用）或模块目录 / data 目录（自动识别 CSV / SQLite）。
+
+    混用（`_tables.csv` 与 `data.sqlite` 同时存在）抛 DataDrivenError。
+    """
+    path = Path(path)
+    if path.is_file() or path.suffix == ".sqlite":
+        # 旧调用：直接指向 data.sqlite 文件
+        data_dir = path.parent
+        sqlite_path = path.resolve()
+    else:
+        data_dir = _module_data_dir(path)
+        sqlite_path = data_dir / "data.sqlite"
+    try:
+        from .data_format import detect_data_format
+    except ImportError:  # pragma: no cover
+        from rodski.core.data_format import detect_data_format  # type: ignore
+    module_dir = data_dir.parent if data_dir.name == "data" else data_dir
+    fmt = detect_data_format(module_dir) if path.is_dir() else ("sqlite" if sqlite_path.is_file() else "none")
+    if path.is_dir() and fmt == "mixed":
+        from .exceptions import DataFormatMixedError
+        raise DataDrivenError([str(DataFormatMixedError(module_dir).message)])
+    if fmt == "csv":
+        csv_path = data_dir / "_tables.csv"
+        key = ("csv", str(csv_path.resolve()), _csv_fingerprint(data_dir))
+        cached = _CATALOG_CACHE.get(key)
+        if cached is not None:
+            return cached
+        try:
+            from .csv_data_source import CsvDataSource
+        except ImportError:  # pragma: no cover
+            from rodski.core.csv_data_source import CsvDataSource  # type: ignore
+        source = CsvDataSource(str(data_dir))
+        catalog = DataCatalog(csv_path.resolve(), data_format="csv")
+        try:
+            parsed = source.load_all()
+        except Exception as e:  # noqa: BLE001
+            raise DataDrivenError([f"读取 CSV 数据失败: {e}"])
+        for m in parsed["meta"]:
+            name = m["table_name"]
+            catalog.kinds[name] = m["table_kind"]
+            catalog.table_meta[name] = (m["model_name"], m["remark"])
+            tbl = parsed["tables"][name]
+            catalog.row_ids[name] = set(tbl["order"])
+            for data_id in tbl["order"]:
+                catalog.row_remarks[(name, data_id)] = tbl["remarks"].get(data_id, "")
+        _CATALOG_CACHE[key] = catalog
+        return catalog
+    if not sqlite_path.is_file():
+        raise DataDrivenError([f"数据文件不存在: {sqlite_path}"])
+    sqlite_path = sqlite_path.resolve()
+    key = ("sqlite", str(sqlite_path), str(sqlite_path.stat().st_mtime_ns))
     cached = _CATALOG_CACHE.get(key)
     if cached is not None:
         return cached
-    catalog = DataCatalog(db_path)
-    conn = sqlite3.connect(str(db_path))
+    catalog = DataCatalog(sqlite_path, data_format="sqlite")
+    conn = sqlite3.connect(str(sqlite_path))
     try:
         for name, model_name, kind, remark in conn.execute(
                 "SELECT table_name, model_name, table_kind, COALESCE(remark, '') FROM rs_datatable"):
@@ -189,6 +258,22 @@ def load_catalog(db_path: Path) -> DataCatalog:
         conn.close()
     _CATALOG_CACHE[key] = catalog
     return catalog
+
+
+def _csv_fingerprint(data_dir: Path) -> str:
+    parts = []
+    for p in sorted(data_dir.glob("*.csv")):
+        try:
+            st = p.stat()
+            parts.append(f"{p.name}:{st.st_size}:{st.st_mtime_ns}")
+        except OSError:
+            parts.append(p.name)
+    return "|".join(parts)
+
+
+def module_data_path(module_dir: Path) -> Path:
+    """模块数据位置：CSV 用 `<module>/data/` 目录，SQLite 用 `<module>/data/data.sqlite`（供 load_catalog 统一处理）。"""
+    return _module_data_dir(Path(module_dir))
 
 
 def module_model_names(module_dir: Path) -> Set[str]:
@@ -351,7 +436,7 @@ def precheck_plan(plan: Dict[str, Any], cases: Sequence[Dict[str, Any]], module_
     errors = check_duplicate_entries(plan, cases)
     if errors:
         return errors
-    catalog = load_catalog(Path(module_dir) / "data" / "data.sqlite")
+    catalog = load_catalog(Path(module_dir))
     model_names = module_model_names(Path(module_dir))
     label = f"计划 {plan.get('id', '')}"
     for entry in entries:
@@ -370,7 +455,7 @@ def check_instance_filters(plan: Dict[str, Any], cases: Sequence[Dict[str, Any]]
     if not entries:
         return [f"计划 {plan.get('id', '')} 中没有数据驱动用例（<case data_driven>），"
                 f"--data-id / --exclude-data-id 不会生效"], []
-    catalog = load_catalog(Path(module_dir) / "data" / "data.sqlite")
+    catalog = load_catalog(Path(module_dir))
     known: Set[str] = set()
     for entry in entries:
         uid, case = find_plan_case(cases, entry)
@@ -477,7 +562,7 @@ def expand_plan_cases(plan: Dict[str, Any], cases: List[Dict[str, Any]], case_sk
     entries = plan_data_driven_entries(plan)
     if not entries:
         return cases
-    catalog = load_catalog(Path(module_dir) / "data" / "data.sqlite")
+    catalog = load_catalog(Path(module_dir))
     model_names = module_model_names(Path(module_dir))
     label = f"计划 {plan.get('id', '')}"
     errors = check_duplicate_entries(plan, cases)

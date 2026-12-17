@@ -66,6 +66,12 @@ class SQLiteDataSource:
             out[name] = {"model_name": model_name, "remark": remark, "columns": columns, "rows": rows}
         return out
 
+    def get_table_kind(self, table_name: str) -> Optional[str]:
+        """逻辑表类型（data / verify / driver）；不存在返回 None。"""
+        conn = self._connect()
+        row = conn.execute("SELECT table_kind FROM rs_datatable WHERE table_name = ?", (table_name,)).fetchone()
+        return row[0] if row else None
+
     def get_driver_table_names(self) -> List[str]:
         """数据驱动表（table_kind='driver'）名列表"""
         conn = self._connect()

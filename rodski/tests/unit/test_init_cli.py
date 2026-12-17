@@ -38,15 +38,33 @@ class TestInitBasic:
         assert not (target / "data" / "data.sqlite").exists()
 
 
-class TestInitSQLite:
-    def test_default_creates_sqlite(self, tmp_path):
+class TestInitDefaultCsv:
+    def test_default_creates_csv_tables(self, tmp_path):
         target = tmp_path / "mymod"
         handle(Namespace(target=str(target), no_sqlite=False, force=False))
+        assert (target / "data" / "_tables.csv").is_file()
+        assert not (target / "data" / "data.sqlite").exists()
+        assert (target / "data" / "_tables.csv").read_text(encoding="utf-8") == \
+            "table_name,table_kind,model_name,row_mode,remark\n"
+
+    def test_csv_usable_by_data_manager(self, tmp_path):
+        from core.data_table_parser import DataTableParser
+        target = tmp_path / "mymod"
+        handle(Namespace(target=str(target), no_sqlite=False, force=False))
+        tables = DataTableParser(str(target / "data")).parse_all_tables()
+        assert isinstance(tables, dict) and tables == {}
+
+
+class TestInitSQLite:
+    def test_data_format_sqlite_creates_sqlite(self, tmp_path):
+        target = tmp_path / "mymod"
+        handle(Namespace(target=str(target), no_sqlite=False, force=False, data_format="sqlite"))
         assert (target / "data" / "data.sqlite").exists()
+        assert not (target / "data" / "_tables.csv").exists()
 
     def test_sqlite_has_meta_tables(self, tmp_path):
         target = tmp_path / "mymod"
-        handle(Namespace(target=str(target), no_sqlite=False, force=False))
+        handle(Namespace(target=str(target), no_sqlite=False, force=False, data_format="sqlite"))
         db = target / "data" / "data.sqlite"
         conn = sqlite3.connect(str(db))
         tables = {r[0] for r in conn.execute(
@@ -58,7 +76,7 @@ class TestInitSQLite:
     def test_sqlite_usable_by_data_manager(self, tmp_path):
         from core.data_table_parser import DataTableParser
         target = tmp_path / "mymod"
-        handle(Namespace(target=str(target), no_sqlite=False, force=False))
+        handle(Namespace(target=str(target), no_sqlite=False, force=False, data_format="sqlite"))
         tables = DataTableParser(str(target / "data")).parse_all_tables()
         assert isinstance(tables, dict)
 
@@ -67,13 +85,20 @@ class TestInitForce:
     def test_skip_existing_without_force(self, tmp_path):
         target = tmp_path / "mymod"
         handle(Namespace(target=str(target), no_sqlite=False, force=False))
-        db = target / "data" / "data.sqlite"
-        mtime1 = db.stat().st_mtime
+        tables = target / "data" / "_tables.csv"
+        mtime1 = tables.stat().st_mtime
         handle(Namespace(target=str(target), no_sqlite=False, force=False))
-        assert db.stat().st_mtime == mtime1
+        assert tables.stat().st_mtime == mtime1
 
     def test_force_overwrites(self, tmp_path):
         target = tmp_path / "mymod"
         handle(Namespace(target=str(target), no_sqlite=False, force=False))
+        (target / "data" / "_tables.csv").write_text("changed", encoding="utf-8")
         handle(Namespace(target=str(target), no_sqlite=False, force=True))
+        assert (target / "data" / "_tables.csv").read_text(encoding="utf-8").startswith("table_name,table_kind")
+
+    def test_force_overwrites_sqlite(self, tmp_path):
+        target = tmp_path / "mymod"
+        handle(Namespace(target=str(target), no_sqlite=False, force=False, data_format="sqlite"))
+        handle(Namespace(target=str(target), no_sqlite=False, force=True, data_format="sqlite"))
         assert (target / "data" / "data.sqlite").exists()

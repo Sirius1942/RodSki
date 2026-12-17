@@ -2499,7 +2499,7 @@ class SKIExecutor:
         try:
             executor = BusinessModelExecutor(
                 model, call_tables,
-                data_source=getattr(self.data_manager, "_sqlite_source", None),
+                data_source=getattr(self.data_manager, "data_source", None),
                 step_runner=run_business_step,
             )
             result = executor.execute(call["flow"], call["input"], call["expect"])

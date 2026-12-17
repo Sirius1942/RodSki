@@ -26,9 +26,11 @@ from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
 try:
-    from .exceptions import SecretDecryptError
+    from .exceptions import DataFormatMixedError, SecretDecryptError
+    from .data_format import detect_data_format
 except ImportError:  # pragma: no cover
-    from core.exceptions import SecretDecryptError  # type: ignore
+    from core.exceptions import DataFormatMixedError, SecretDecryptError  # type: ignore
+    from core.data_format import detect_data_format  # type: ignore
 
 PREFIX = "ENC:v1:"
 ENV_KEY = "RODSKI_SECRET_KEY"
@@ -235,8 +237,12 @@ def iter_module_secrets(module_dir: Path) -> Iterable[Tuple[str, str]]:
                 val = (var.get("value") or "").strip()
                 if is_encrypted(val):
                     yield f"globalvalue.xml GlobalValue.{group.get('name')}.{var.get('name')}", val
-    sqlite = module_dir / "data" / "data.sqlite"
-    if sqlite.is_file():
+    module_data_dir = module_dir / "data"
+    fmt = detect_data_format(module_dir)
+    if fmt == "mixed":
+        raise DataFormatMixedError(module_dir)
+    if fmt == "sqlite":
+        sqlite = module_data_dir / "data.sqlite"
         import sqlite3
         conn = sqlite3.connect(str(sqlite))
         try:
@@ -248,3 +254,18 @@ def iter_module_secrets(module_dir: Path) -> Iterable[Tuple[str, str]]:
         for table, data_id, field, value in rows:
             if is_encrypted(value):
                 yield f"data.sqlite {table}.{data_id}.{field}", value
+    elif fmt == "csv":
+        try:
+            from .csv_data_source import CsvDataSource
+        except ImportError:  # pragma: no cover
+            from rodski.core.csv_data_source import CsvDataSource  # type: ignore
+        parsed = CsvDataSource(str(module_data_dir)).load_all()
+        for m in parsed["meta"]:
+            table = m["table_name"]
+            info = parsed["tables"][table]
+            for data_id in info["order"]:
+                row_data = info["rows"][data_id]
+                for field in sorted(row_data):
+                    value = row_data[field]
+                    if is_encrypted(value):
+                        yield f"{table}.csv {table}.{data_id}.{field}", value
