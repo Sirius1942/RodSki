@@ -83,44 +83,17 @@ def _resolve_globalvalue_for_browser_scan(module_dir: Path, value: str) -> str:
 
 
 def _needs_browser(case_path: Path, model_path: Optional[Path] = None) -> bool:
-    """扫描 case XML，判断是否有需要浏览器的步骤"""
+    """扫描 case XML（含 business_call 引用的业务模型），判断是否有需要浏览器的步骤。
+
+    v11.16.0：判定收敛到 core.browser_need.needs_browser（与 ski_run 共用同一实现）；
+    普通步骤与业务模型步骤都按 driver_type 跳过规则（interface / database / 移动端 / 桌面端 / gui_agent、
+    无 model 的 navigate 到 app:// 移动 App 等）。
+    """
     try:
-        from ..core.case_discovery import discover_case_files
+        from ..core.browser_need import needs_browser
     except ImportError:
-        from rodski.core.case_discovery import discover_case_files
-
-    xml_files: List[Path] = []
-    if case_path.is_dir():
-        xml_files = discover_case_files(case_path)
-    elif case_path.is_file():
-        xml_files = [case_path]
-
-    model_driver_types = _model_driver_types(model_path)
-    module_dir = _resolve_module_dir(case_path)
-
-    for xml_file in xml_files:
-        try:
-            root = ET.parse(xml_file).getroot()
-            for step in root.iter('test_step'):
-                action = (step.get('action') or '').strip().lower()
-                if action not in _BROWSER_ACTIONS:
-                    continue
-                data_value = _resolve_globalvalue_for_browser_scan(module_dir, step.get("data") or "")
-                if action == "navigate" and _is_mobile_app_target(data_value):
-                    continue
-                model_name = (step.get("model") or "").strip()
-                driver_type = model_driver_types.get(model_name, "web") if model_name else "web"
-                if driver_type in {"android", "ios", "harmony", "mobile", "interface", "database", "gui_agent"}:
-                    continue
-                if action == "launch" and driver_type in {"windows", "macos", "other"}:
-                    continue
-                if action in {"type", "verify", "get", "get_text", "clear"} and driver_type in {"windows", "macos", "other"}:
-                    continue
-                if action in _BROWSER_ACTIONS:
-                    return True
-        except ET.ParseError:
-            pass
-    return False
+        from rodski.core.browser_need import needs_browser
+    return needs_browser(case_path, model_path, module_dir=_resolve_module_dir(case_path))
 
 
 def setup_parser(subparsers):
