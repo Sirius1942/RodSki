@@ -739,3 +739,76 @@ def _business_xml(mod: Path) -> Path:
 </business_models>
 ''', encoding="utf-8")
     return path
+
+
+class TestCsvPlanFlow:
+    def _module(self, tmp_path):
+        mod = _write_csv_module(tmp_path / "m", {
+            "Login": {"fields": ["username", "password"], "rows": [
+                ("L001", "", {"username": "alice", "password": "pw"}),
+                ("L002", "", {"username": "bob", "password": "BLANK"}),
+                ("L003", "", {"username": "carol", "password": "BLANK"}),
+            ]},
+            "Login_verify": {"kind": "verify", "fields": ["msg"], "rows": [("V001", "", {"msg": "ok"})]},
+            "LoginMatrix": {"kind": "driver", "model": "flow.xml::LOGIN", "remark": "登录矩阵；计划 p",
+                            "fields": ["Login.L001"], "rows": [("admin", "管理员", {"Login.L001": "L002"}),
+                                                                 ("base", "", {"Login.L001": "BLANK"})]},
+        })
+        (mod / "case").mkdir()
+        (mod / "case" / "flow.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><cases><case execute="是" id="LOGIN" title="登录">'
+            '<test_case><test_step action="type" model="Login" data="L001"/></test_case></case></cases>',
+            encoding="utf-8")
+        (mod / "model").mkdir()
+        (mod / "model" / "model.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><models><model name="Login" type="ui">'
+            '<element name="username" type="web"><location type="id">u</location></element>'
+            '<element name="password" type="web"><location type="id">p</location></element></model></models>',
+            encoding="utf-8")
+        (mod / "plan").mkdir()
+        (mod / "plan" / "p.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><test_plan id="p" kind="suite">'
+            '<case file="flow.xml" id="LOGIN" data_driven="LoginMatrix"/></test_plan>', encoding="utf-8")
+        (mod / "data" / "globalvalue.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><globalvalue><group name="DefaultValue">'
+            '<var name="WaitTime" value="0"/></group></globalvalue>', encoding="utf-8")
+        (mod / "fun").mkdir()
+        (mod / "result").mkdir()
+        return mod
+
+    def test_precheck_and_dry_run_on_csv_module(self, tmp_path, capsys):
+        mod = self._module(tmp_path)
+        from core import data_driven as dd
+        from core.case_parser import CaseParser
+        from core.plan_parser import PlanParser
+        plan = PlanParser(str(mod / "plan" / "p.xml")).parse_plan()
+        cases = CaseParser(str(mod / "case")).parse_cases()
+        assert dd.precheck_plan(plan, cases, mod) == []
+        # 不混用的 CSV 模块可以走完整 dry-run 流程（数据驱动实例按文件行顺序展开）
+        import argparse
+        from rodski.rodski_cli import run as run_cli
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers(dest="command")
+        run_cli.setup_parser(sub)
+        args = parser.parse_args(["run", "@p", "--dry-run"])
+        args.plan_id = "p"
+        # 直接调用 _handle_dry_run 避免依赖 cwd
+        code = run_cli._handle_dry_run(mod / "case", mod / "model" / "model.xml", False,
+                                       plan_path=mod / "plan" / "p.xml", module_dir=mod)
+        out = capsys.readouterr().out
+        assert code == 0, out
+        assert "LOGIN[admin]" in out and "LOGIN[base]" in out
+        # 驱动表行顺序 = 文件行顺序：admin 在 base 前
+        assert out.index("LOGIN[admin]") < out.index("LOGIN[base]")
+
+    def test_mixed_module_plan_precheck_reports_mixed(self, tmp_path):
+        mod = self._module(tmp_path)
+        (mod / "data" / "data.sqlite").write_bytes(b"")
+        from core import data_driven as dd
+        from core.case_parser import CaseParser
+        from core.plan_parser import PlanParser
+        plan = PlanParser(str(mod / "plan" / "p.xml")).parse_plan()
+        cases = CaseParser(str(mod / "case")).parse_cases()
+        with pytest.raises(dd.DataDrivenError) as ei:
+            dd.precheck_plan(plan, cases, mod)
+        assert "data_format_mixed" in str(ei.value)
