@@ -9,7 +9,7 @@
 
 - 同一模块可在 CSV 与 `data.sqlite` 两种格式中二选一（推荐 CSV，`rodski init` 默认生成 CSV）：
   - `data/_tables.csv`：表登记，表头固定 `table_name,table_kind,model_name,row_mode,remark`（与 `rs_datatable` 同义，不含 `updated_at`，由 Git 记录）；登记的每张表必须有同名 `<表名>.csv`，多出或缺少文件都是校验错误
-  - `data/<表名>.csv`：首列固定 `DataID`，第二列可选 `_remark`（行备注），其余列为字段，表头顺序即字段顺序；字段名不能以下划线开头；驱动表列名仍为 `表名.基础DataID`，`model_name` 写绑定用例 `文件::用例ID`；行顺序 = 文件顺序（驱动表实例顺序即行顺序）
+  - `data/<表名>.csv`：首列固定 `DataID`，第二列可选 `_remark`（行备注），其余列为字段，表头顺序即字段顺序；系统列只有 `DataID` 和 `_remark` 两个，其他下划线开头的字段名（接口模型的 `_method` / `_url` / `_header_*` 等）照常允许（Owner 2026-12-17 决定）；驱动表列名仍为 `表名.基础DataID`，`model_name` 写绑定用例 `文件::用例ID`；行顺序 = 文件顺序（驱动表实例顺序即行顺序）
   - 值全部是文本，`BLANK` / `NULL` / `NONE`、Return 引用、UI 动作关键字、JSON 操作符、`ENC:v1:` 密文语义不变
   - 空单元格 = 空字符串（与 sqlite 一致、无损互转）；`rodski data validate` 给出 `empty_cell` 警告，建议改成 `BLANK` / `NULL` / `NONE`
   - UTF-8、换行 LF；写入不带 BOM，读取兼容 BOM（Excel 另存可读）；RFC 4180 转义（逗号、双引号、换行）

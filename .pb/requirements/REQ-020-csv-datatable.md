@@ -22,7 +22,7 @@
 | F5 | 现有 `data` 子命令全部支持 CSV：`list` / `schema` / `show` / `query` / `dump` / `validate` / `add-field` / `set` / `add-row` / `create-driver` / `delete-row`；CSV 写操作改写对应文件、保持行顺序、未改行原文不变（diff 最小） | C-2 |
 | F6 | `rodski init` 默认生成 CSV（`data/_tables.csv`）；`--data-format sqlite` 可选旧格式 | C-2 |
 | F7 | 其他直接读 `data.sqlite` 的位置（`data_driven`、`secret_store`、`compliance_check`、`case lint`、`model lint`、`load/context`、`business_debug`、`business_model`、`ski_executor`、`LoadCompiler`）经统一数据源抽象支持 CSV | C-1 |
-| F8 | CSV 额外校验（validate）：`_tables.csv` 与文件一一对应、DataID 不重复、每行列数与表头一致、表头无重复列、编码合法、字段名不得以 `_` 开头 | C-1 |
+| F8 | CSV 额外校验（validate）：`_tables.csv` 与文件一一对应、DataID 不重复、每行列数与表头一致、表头无重复列、编码合法；系统列只有 `DataID` 和 `_remark`（Owner 2026-12-17 决定：其他下划线开头字段照常允许） | C-1 |
 | F9 | skills / 文档：`rodski-skills/rodski-test-guide/reference/05_data_tables.md`（由 GUIDE 切片生成）、`10_test_plan.md` §10.10、`02_directory.md`、`rodski/docs/CORE_DESIGN_CONSTRAINTS.md` 等同步；rodski-vscode 插件对 CSV 模块给出明确提示；CHANGELOG | C-1 / C-2 |
 
 ## 3. 不做

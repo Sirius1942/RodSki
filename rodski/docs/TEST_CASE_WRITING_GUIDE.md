@@ -816,7 +816,7 @@ v11.16.0（SSPEC-019 C-1）起同时支持两种存储格式，**按模块二选
 ```
 
 - `_tables.csv` 表头固定 `table_name,table_kind,model_name,row_mode,remark`（与 `rs_datatable` 同义，不含 `updated_at`，由 Git 记录）；登记的每张表都要有同名 `<表名>.csv`，多出或缺少文件都是校验错误
-- 表文件首列固定为 `DataID`（对应 `rs_row.data_id`）；第二列**可选** `_remark`（行备注）；其余列是字段，表头顺序就是字段顺序；字段名不能以下划线开头（下划线列留给系统）
+- 表文件首列固定为 `DataID`（对应 `rs_row.data_id`）；第二列**可选** `_remark`（行备注）；其余列是字段，表头顺序就是字段顺序。系统列只有 `DataID` 与 `_remark` 两个；其他以下划线开头的字段名照常允许（如接口模型的 `_method`、`_url`、`_header_*`，Owner 2026-12-17 决定）
 - `table_kind` 取值：`data`（输入数据表）/ `verify`（验证数据表，`_verify` 后缀）/ `driver`（v11.9.0 数据驱动表，`model_name` 写绑定用例 `文件::用例ID`，见 [§10.10](#1010-计划级数据驱动v1190)）
 - **行顺序 = 文件里的顺序**（驱动表的实例顺序就是行顺序）；值全部是文本，`BLANK` / `NULL` / `NONE`、Return 引用、UI 动作关键字、JSON 操作符照常写在值里
 - 编码 UTF-8、换行 LF；写入不带 BOM，读取兼容 BOM（Excel 另存的文件可读）；RFC 4180 转义（含逗号、双引号、换行的值加双引号，内部双引号写两个）
