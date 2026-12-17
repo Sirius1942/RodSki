@@ -7,7 +7,7 @@
   其余列为字段，表头顺序即字段顺序（field_order）
 - 空单元格 = 空字符串（与 sqlite 一致，保证无损互转）；`data validate` 额外给出 `empty_cell` 警告
 - 驱动表（table_kind='driver'）的 model_name 为绑定的用例 `文件::用例ID`，行顺序即实例顺序
-- 下划线开头的列名留给系统使用（DataID / _remark），字段名不能以下划线开头
+- 系统列只有两个：首列 `DataID` 与第二列可选的 `_remark`；其余字段名以下划线开头照常允许（如接口模型的 `_method`、`_url`、`_header_*`），`_remark` 不再作为普通字段（Owner 2026-12-17 决定）
 - UTF-8、换行 LF；写入不带 BOM，读取兼容 BOM；RFC 4180 转义（含逗号 / 双引号 / 换行的值加双引号，内部双引号写两个）
 """
 from __future__ import annotations
@@ -77,11 +77,10 @@ class CsvDataSource:
                 raise CsvFormatError(
                     f"data/_tables.csv 第 {line_no} 行 {name} 的 table_kind={kind!r} 不合法，应为 data / verify / driver"
                 )
-            if rec["row_mode"] not in VALID_ROW_MODES:
-                raise CsvFormatError(
-                    f"data/_tables.csv 第 {line_no} 行 {name} 的 row_mode={rec['row_mode']!r} 不合法，"
-                    f"应为 {' / '.join(VALID_ROW_MODES)}"
-                )
+            if not rec["row_mode"]:
+                raise CsvFormatError(f"data/_tables.csv 第 {line_no} 行 {name} 的 row_mode 为空")
+            # row_mode 语义与 rs_datatable 相同；旧库（如 demo）存在 CHECK 约束之外的历史值（如 single），
+            # 转换需无损保留，这里只拒绝空值，新写入仍用 standard / db_query / db_sql
             if not rec["model_name"]:
                 raise CsvFormatError(f"data/_tables.csv 第 {line_no} 行的 {name} model_name 为空")
             meta.append(rec)
@@ -106,17 +105,21 @@ class CsvDataSource:
                 f"data/{table_name}.csv 首列必须为 {DATA_ID_COLUMN}，实际为 {header[0] or '(空)'}；"
                 f"空单元格请写 BLANK / NULL / NONE"
             )
+        # 系统列只有两个：首列 DataID 与第二列可选的 _remark（Owner 2026-12-17 决定）；
+        # 其他以下划线开头的列（_method / _url / _header_* 等）是普通字段，照常允许。
         fields = list(header[1:])
         if fields and fields[0] == REMARK_COLUMN:
             has_remark = True
             fields = fields[1:]
         else:
             has_remark = False
-        bad_system = [f for f in fields if f.startswith("_")]
-        if bad_system:
+        if REMARK_COLUMN in fields:
             raise CsvFormatError(
-                f"data/{table_name}.csv 字段名不能以下划线开头（下划线开头的列名留给系统使用）: "
-                f"{', '.join(bad_system)}；行备注列只能写 {REMARK_COLUMN}"
+                f"data/{table_name}.csv 表头中 {REMARK_COLUMN} 只能作为第二列（行备注系统列）出现，不能同时作为普通字段"
+            )
+        if DATA_ID_COLUMN in fields:
+            raise CsvFormatError(
+                f"data/{table_name}.csv 表头中 {DATA_ID_COLUMN} 只能作为首列（系统列）出现，不能同时作为普通字段"
             )
         if not fields:
             raise CsvFormatError(f"data/{table_name}.csv 除 {DATA_ID_COLUMN} / {REMARK_COLUMN} 外没有任何字段")

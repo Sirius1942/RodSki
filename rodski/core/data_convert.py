@@ -162,6 +162,20 @@ def _write_csv_snapshot(data_dir: Path, snapshot: Dict[str, Any]) -> None:
     write_csv_rows(data_dir / TABLES_FILE, rows_meta)
 
 
+def _ddl_for_snapshot(snapshot: Dict[str, Any]) -> str:
+    """新库用标准 SQLITE_DDL；仅当快照含旧库历史 row_mode（如 single）时放宽 row_mode 的 CHECK，
+    保证转换往返不丢信息（table_kind 的 CHECK 保持）。"""
+    try:
+        from .csv_data_source import VALID_ROW_MODES
+    except ImportError:  # pragma: no cover
+        from core.csv_data_source import VALID_ROW_MODES  # type: ignore
+    legacy = any(m.get("row_mode", "") not in VALID_ROW_MODES for m in snapshot["meta"])
+    if not legacy:
+        return SQLITE_DDL
+    return SQLITE_DDL.replace("row_mode TEXT NOT NULL CHECK (row_mode IN ('standard', 'db_query', 'db_sql')),",
+                              "row_mode TEXT NOT NULL,")
+
+
 def _write_sqlite_snapshot(db_path: Path, snapshot: Dict[str, Any]) -> None:
     """把快照写成 data.sqlite。"""
     if db_path.exists():
@@ -169,7 +183,7 @@ def _write_sqlite_snapshot(db_path: Path, snapshot: Dict[str, Any]) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     try:
-        conn.executescript(SQLITE_DDL)
+        conn.executescript(_ddl_for_snapshot(snapshot))
         for m in snapshot["meta"]:
             name = m["table_name"]
             tbl = snapshot["tables"][name]

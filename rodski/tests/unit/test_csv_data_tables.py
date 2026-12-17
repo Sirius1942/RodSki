@@ -223,12 +223,30 @@ class TestCsvValidationErrors:
         with pytest.raises(CsvFormatError, match="首列必须为 DataID"):
             CsvDataSource(str(mod / "data")).load_all()
 
-    def test_underscore_field_rejected(self, tmp_path):
+    def test_underscore_fields_allowed_except_system_columns(self, tmp_path):
+        """Owner 2026-12-17：只保留 DataID 和 _remark 两个系统列；其他下划线开头字段（_method/_url/_header_*）照常允许。"""
+        mod = _write_csv_module(tmp_path, {
+            "LoginAPI": {"fields": ["_method", "_url", "_header_Authorization", "username"], "rows": [
+                ("D001", "", {"_method": "POST", "_url": "/api/login",
+                              "_header_Authorization": "Bearer ${token}", "username": "alice"}),
+            ]},
+        })
+        src = CsvDataSource(str(mod / "data"))
+        assert src.get_schema()["LoginAPI"] == ["_method", "_url", "_header_Authorization", "username"]
+        assert src.load_tables()["LoginAPI"]["D001"]["_method"] == "POST"
+        assert src.load_tables()["LoginAPI"]["D001"]["_header_Authorization"] == "Bearer ${token}"
+
+    def test_system_columns_only_dataid_and_remark(self, tmp_path):
         mod = tmp_path / "m"
         (mod / "data").mkdir(parents=True)
         write_csv_rows(mod / "data" / "_tables.csv", [list(TABLES_HEADER), ["Login", "data", "Login", "standard", ""]])
-        write_csv_rows(mod / "data" / "Login.csv", [["DataID", "_hidden", "user"], ["L1", "x", "a"]])
-        with pytest.raises(CsvFormatError, match="不能以下划线开头"):
+        # _remark 作为普通字段（不在第二列）不允许
+        write_csv_rows(mod / "data" / "Login.csv", [["DataID", "user", "_remark"], ["L1", "a", "x"]])
+        with pytest.raises(CsvFormatError, match="_remark"):
+            CsvDataSource(str(mod / "data")).load_all()
+        # DataID 作为普通字段重复出现不允许
+        write_csv_rows(mod / "data" / "Login.csv", [["DataID", "user", "DataID"], ["L1", "a", "x"]])
+        with pytest.raises(CsvFormatError, match="DataID"):
             CsvDataSource(str(mod / "data")).load_all()
 
     def test_duplicate_column_header(self, tmp_path):
@@ -726,6 +744,62 @@ class TestOtherReadersUseCsv:
         assert h3 != h1
 
 
+class TestInterfaceDemoConvert:
+    """含 _method / _url 字段的接口数据表能转 CSV 并往返一致（Owner 2026-12-17 决定）。"""
+
+    def test_interface_tables_with_underscore_fields_roundtrip(self, tmp_path):
+        tables = {
+            "LoginAPI": {"kind": "data", "fields": ["_method", "_url", "_header_Authorization", "username"],
+                         "rows": [("D001", "", {"_method": "POST", "_url": "/api/login",
+                                                "_header_Authorization": "Bearer ${token}", "username": "alice"})]},
+            "LoginAPI_verify": {"kind": "verify", "fields": ["status", "token"], "rows": [
+                ("V001", "正常", {"status": "200", "token": "abc"})]},
+        }
+        mod = _write_sqlite_module(tmp_path / "m", tables)
+        r1 = convert_module(mod, "csv")
+        assert r1["diff"] == [] and r1["written"]
+        text = (mod / "data" / "LoginAPI.csv").read_text(encoding="utf-8")
+        # 该表没有行备注时省略 _remark 列（C-1：可选）
+        assert text.splitlines()[0] == "DataID,_method,_url,_header_Authorization,username"
+        text_verify = (mod / "data" / "LoginAPI_verify.csv").read_text(encoding="utf-8")
+        assert text_verify.splitlines()[0] == "DataID,_remark,status,token"
+        # validate 通过且无 empty_cell 警告
+        import argparse
+        from rodski.rodski_cli import data as data_cli
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers(dest="command")
+        data_cli.setup_parser(sub)
+        args = parser.parse_args(["data", "validate", str(mod)])
+        assert data_cli.handle(args) == 0
+        r2 = convert_module(mod, "sqlite")
+        assert r2["diff"] == [] and not list((mod / "data").glob("*.csv"))
+        # 再转回 csv 验证不丢值
+        r3 = convert_module(mod, "csv")
+        assert r3["diff"] == []
+        src = CsvDataSource(str(mod / "data"))
+        assert src.load_tables()["LoginAPI"]["D001"]["_header_Authorization"] == "Bearer ${token}"
+        assert src.load_tables()["LoginAPI_verify"]["V001"]["status"] == "200"
+
+    def test_interface_csv_module_set_and_add_row(self, tmp_path, capsys):
+        mod = _write_csv_module(tmp_path, {
+            "LoginAPI": {"fields": ["_method", "_url", "username"], "rows": [
+                ("D001", "", {"_method": "POST", "_url": "/api/login", "username": "alice"})]},
+        })
+        rc, out = _run_data(["set", str(mod), "LoginAPI", "D001", "_url=/api/v2/login"], capsys)
+        assert rc == 0, out
+        rc, out = _run_data(["add-row", str(mod), "LoginAPI", "D002",
+                             "_method=GET", "_url=/api/me", "username=bob", "--remark", "查询"], capsys)
+        assert rc == 0, out
+        lines = (mod / "data" / "LoginAPI.csv").read_text(encoding="utf-8").splitlines()
+        assert lines[0] == "DataID,_remark,_method,_url,username"
+        assert lines[1] == "D001,,POST,/api/v2/login,alice"
+        assert lines[2] == "D002,查询,GET,/api/me,bob"
+        rc, out = _run_data(["add-field", str(mod), "LoginAPI", "_header_X"], capsys)
+        assert rc == 0, out
+        lines = (mod / "data" / "LoginAPI.csv").read_text(encoding="utf-8").splitlines()
+        assert lines[0].endswith(",_header_X") and lines[1].endswith(",BLANK")
+
+
 def _business_xml(mod: Path) -> Path:
     (mod / "business").mkdir(exist_ok=True)
     path = mod / "business" / "business.xml"
@@ -812,3 +886,34 @@ class TestCsvPlanFlow:
         with pytest.raises(dd.DataDrivenError) as ei:
             dd.precheck_plan(plan, cases, mod)
         assert "data_format_mixed" in str(ei.value)
+
+
+class TestLegacyRowModeRoundtrip:
+    def test_legacy_row_mode_preserved(self, tmp_path):
+        """旧库历史 row_mode 值（如 single，不在新 DDL 的 CHECK 内）转换往返无损。"""
+        mod = tmp_path / "m"
+        (mod / "data").mkdir(parents=True)
+        conn = sqlite3.connect(str(mod / "data" / "data.sqlite"))
+        conn.executescript("""
+            CREATE TABLE rs_datatable (table_name TEXT PRIMARY KEY, model_name TEXT NOT NULL,
+                table_kind TEXT NOT NULL, row_mode TEXT NOT NULL, remark TEXT DEFAULT '', updated_at TEXT DEFAULT '');
+            CREATE TABLE rs_datatable_field (table_name TEXT NOT NULL, field_name TEXT NOT NULL,
+                field_order INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (table_name, field_name));
+            CREATE TABLE rs_row (table_name TEXT NOT NULL, data_id TEXT NOT NULL,
+                remark TEXT DEFAULT '', PRIMARY KEY (table_name, data_id));
+            CREATE TABLE rs_field (table_name TEXT NOT NULL, data_id TEXT NOT NULL,
+                field_name TEXT NOT NULL, field_value TEXT NOT NULL,
+                PRIMARY KEY (table_name, data_id, field_name));
+        """)
+        conn.execute("INSERT INTO rs_datatable VALUES ('Legacy','Legacy','data','single','','')")
+        conn.execute("INSERT INTO rs_datatable_field VALUES ('Legacy','a',0)")
+        conn.execute("INSERT INTO rs_row VALUES ('Legacy','L1','')")
+        conn.execute("INSERT INTO rs_field VALUES ('Legacy','L1','a','1')")
+        conn.commit(); conn.close()
+        r1 = convert_module(mod, "csv")
+        assert r1["written"] and "Legacy,data,Legacy,single," in (mod / "data" / "_tables.csv").read_text(encoding="utf-8")
+        r2 = convert_module(mod, "sqlite")
+        assert r2["diff"] == []
+        conn = sqlite3.connect(str(mod / "data" / "data.sqlite"))
+        assert conn.execute("SELECT row_mode FROM rs_datatable WHERE table_name='Legacy'").fetchone()[0] == "single"
+        conn.close()

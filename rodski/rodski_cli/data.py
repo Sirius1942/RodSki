@@ -548,6 +548,10 @@ def _add_field(module: str, table: str, field: str, default: str) -> int:
             print(f"错误: 逻辑表 '{table}' 不存在", file=sys.stderr)
             return 1
 
+        if field in ("DataID", "_remark"):
+            print(f"错误: {field} 是系统列，不能作为字段添加（行备注请用 --remark）", file=sys.stderr)
+            return 1
+
         # v11.9.0：数据驱动表新增的是驱动列（表名.基础DataID），须通过列校验
         err = _check_driver_column(module, store, table, field, default)
         if err:
