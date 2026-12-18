@@ -4,20 +4,42 @@
 
 ### 5.1 数据存储
 
-所有测试数据统一存储在 `data/data.sqlite`，使用 EAV 元表结构：
+v11.16.0（SSPEC-019 C-1）起同时支持两种存储格式，**按模块二选一，推荐 CSV**；同一模块里 `data/_tables.csv` 与 `data/data.sqlite` 同时存在会报 `data_format_mixed`（`rodski run` / `dry-run` / `data validate` 都在执行前拒绝），同一项目的不同模块可以用不同格式。
 
-| 元表 | 说明 |
-|------|------|
-| `rs_datatable` | 逻辑表注册（`table_name` = 模型名） |
-| `rs_datatable_field` | 字段 schema（每张表的字段列表） |
-| `rs_row` | 数据行（`data_id`） |
-| `rs_field` | 字段值 |
+**CSV 格式（推荐）**：
+
+```
+<模块>/data/
+  _tables.csv            # 表登记：table_name,table_kind,model_name,row_mode,remark
+  Login.csv              # 数据表：文件名 = 表名 = 模型名
+  Login_verify.csv       # 验证表：模型名 + _verify
+  LoginFlow_matrix.csv   # 驱动表（table_kind=driver）
+```
+
+- `_tables.csv` 表头固定 `table_name,table_kind,model_name,row_mode,remark`（与 `rs_datatable` 同义，不含 `updated_at`，由 Git 记录）；登记的每张表都要有同名 `<表名>.csv`，多出或缺少文件都是校验错误
+- 表文件首列固定为 `DataID`（对应 `rs_row.data_id`）；第二列**可选** `_remark`（行备注）；其余列是字段，表头顺序就是字段顺序。系统列只有 `DataID` 与 `_remark` 两个；其他以下划线开头的字段名照常允许（如接口模型的 `_method`、`_url`、`_header_*`，Owner 2026-12-17 决定）
+- `table_kind` 取值：`data`（输入数据表）/ `verify`（验证数据表，`_verify` 后缀）/ `driver`（v11.9.0 数据驱动表，`model_name` 写绑定用例 `文件::用例ID`，见 [§10.10](#1010-计划级数据驱动v1190)）
+- **行顺序 = 文件里的顺序**（驱动表的实例顺序就是行顺序）；值全部是文本，`BLANK` / `NULL` / `NONE`、Return 引用、UI 动作关键字、JSON 操作符照常写在值里
+- 编码 UTF-8、换行 LF；写入不带 BOM，读取兼容 BOM（Excel 另存的文件可读）；RFC 4180 转义（含逗号、双引号、换行的值加双引号，内部双引号写两个）
+- **空单元格**等同空字符串（与 sqlite 一致，保证无损互转）；`rodski data validate` 会给出 `empty_cell` 警告，建议改成 `BLANK` / `NULL` / `NONE`
+- 含逗号、引号、换行的值在 Excel 中可编辑，但 Excel 另存可能改动长数字、日期和引号，提交前请跑 `rodski data validate`
+
+**data.sqlite 格式（旧格式，继续支持）**：使用 EAV 元表结构（`rs_datatable` / `rs_datatable_field` / `rs_row` / `rs_field`）。两种格式加载后运行时行为完全一致，可无损互转：
+
+```bash
+rodski data format <module>                          # csv / sqlite / none / mixed
+rodski data convert <module> --to csv [--check]      # sqlite → CSV（--check 只做往返校验、不写文件）
+rodski data convert <module> --to sqlite             # CSV → sqlite（默认成功后删除原格式文件）
+```
+
+- 转换命令输出 `--json`：`{"module","from","to","tables":[{"name","kind","rows","fields"}],"diff":[...],"warnings":[...]}`；退出码 `0` 成功、`1` 校验失败或往返不一致（不写文件）、`2` 参数 / 状态错误（模块不存在、已是目标格式、处于混用状态）
+- `--keep-source` 仅供调试：保留原格式文件会使模块处于混用状态，不能执行
 
 **约束：**
 - 逻辑表名必须与模型名一致
 - 同一逻辑表所有行的字段集合必须完全一致（与 schema 一致）
 - `table_kind` 取值：`data`（输入数据表）/ `verify`（验证数据表，`_verify` 后缀）/ `driver`（v11.9.0 数据驱动表，见 [§10.10](#1010-计划级数据驱动v1190)）
-- v6.7.6 起，SQLite 数据表严格校验字段一致性。同一逻辑表的每一行必须包含 schema 声明的全部字段。缺字段必须显式填写 BLANK、NULL 或 NONE。
+- v6.7.6 起，数据表严格校验字段一致性（CSV 与 SQLite 相同）：同一逻辑表的每一行必须包含 schema 声明的全部字段。缺字段必须显式填写 BLANK、NULL 或 NONE。
 
 ### 5.2 写入数据的方式
 
@@ -28,7 +50,7 @@ rodski data import <module>            # 默认跳过已存在的表
 rodski data import <module> --overwrite  # 覆盖已存在的表
 ```
 
-`import` 读取模块 `data/` 下的 `data.xml` / `data_verify.xml`。写库前逐表校验字段集合：同一张表中有行缺字段时，逐行列出 `表.行: missing=[...]`，**整体不写入**、退出码 1（v11.8.23）。先在 XML 中为缺的字段补 `BLANK` / `NULL` / `NONE` 再导入。
+`import` 读取模块 `data/` 下的 `data.xml` / `data_verify.xml`，写入 `data/data.sqlite`（旧格式；要 CSV 请接着 `rodski data convert <module> --to csv`）。写库前逐表校验字段集合：同一张表中有行缺字段时，逐行列出 `表.行: missing=[...]`，**整体不写入**、退出码 1（v11.8.23）。先在 XML 中为缺的字段补 `BLANK` / `NULL` / `NONE` 再导入。
 
 XML 格式（仅用于迁移，不再作为运行时数据源）：
 ```xml
@@ -47,7 +69,27 @@ XML 格式（仅用于迁移，不再作为运行时数据源）：
 </datatables>
 ```
 
-#### 方式二：直接写入 SQLite
+#### 方式二：直接写入 CSV（推荐）
+
+编辑 `data/_tables.csv` 与 `data/<表名>.csv`（或用 `rodski data add-row` / `set` / `add-field` / `create-driver`）：
+
+```csv
+# _tables.csv
+table_name,table_kind,model_name,row_mode,remark
+Login,data,Login,standard,
+Login_verify,verify,Login_verify,standard,
+
+# Login.csv
+DataID,_remark,username,password
+L001,管理员,admin,admin123
+L002,普通用户,testuser,test123
+
+# Login_verify.csv
+DataID,_remark,welcomeMsg
+V001,,欢迎, admin
+```
+
+#### 方式三：直接写入 SQLite（旧格式）
 
 ```sql
 -- 1. 注册逻辑表
@@ -119,13 +161,17 @@ rodski data validate <module> [--orphans]
 # 只读导出全部数据（stdout，稳定排序，便于 diff / 评审；默认 yaml）
 rodski data dump <module> [--format yaml|json]
 
+# 模块数据表格式（csv / sqlite / none / mixed）与格式转换（v11.16.0）
+rodski data format <module> [--json]
+rodski data convert <module> --to csv|sqlite [--check] [--keep-source] [--json]
+
 # 从 XML 迁移数据到 data.sqlite
 rodski data import <module> [--overwrite]
 
 # 为逻辑表新增字段，并给所有已有行回填默认值（默认 BLANK）
 rodski data add-field <module> <table> <field> [--default BLANK]
 
-# 行级编辑（v11.6.0）：直接改 data.sqlite，改完即可重跑，无需 import
+# 行级编辑（v11.6.0）：直接改当前格式的数据表（CSV 则改写对应 csv 文件，保持行顺序、diff 最小），改完即可重跑，无需 import
 rodski data set <module> <table> <data_id> field=value [field=value ...]   # 修改已有行
 rodski data add-row <module> <table> <data_id> field=value [...] [--remark 备注]   # 新增行：必须给出完整字段集合
 rodski data delete-row <module> <table> <data_id>                          # 删除行
@@ -215,7 +261,7 @@ verify 中：`BLANK` 在 UI / DB 模型跳过、接口模型期望空字符串�
 #### 示例：含动作关键字的数据表
 
 ```xml
-<!-- data.sqlite 中的 Login 表 -->
+<!-- 数据表（CSV 的 Login.csv 或 data.sqlite 中的 Login 表） -->
 <datatable name="Login">
   <row id="L001" remark="管理员登录">
     <field name="username">admin</field>
@@ -242,7 +288,7 @@ Case XML 写 `type Login L001` 时，框架遍历 Login 模型：
 DB 关键字使用的数据行也属于普通逻辑表，默认表名与数据库模型名一致，例如 `QuerySQL`。
 
 ```xml
-<!-- data.sqlite 中的 QuerySQL 表：同表混用 query 行和 sql 行时，所有行都带齐 query/sql/operation，不用的填 BLANK -->
+<!-- 数据表（CSV 或 data.sqlite）中的 QuerySQL 表：同表混用 query 行和 sql 行时，所有行都带齐 query/sql/operation，不用的填 BLANK -->
 <datatable name="QuerySQL">
   <row id="Q001" remark="查询总数">
     <field name="query">count</field>
@@ -286,7 +332,7 @@ Return 引用**应写在数据表的字段值中**，不应直接写在 Case XML
 示例：验证上一步创建的物品
 
 ```xml
-<!-- data.sqlite 中的 UI 验证表 -->
+<!-- 数据表（CSV 或 data.sqlite）中的 UI 验证表 -->
 <datatable name="ItemDetail_verify">
   <row id="V001" remark="验证新物品名称">
     <field name="itemName">${Return[-1]}</field>

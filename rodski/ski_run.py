@@ -55,7 +55,7 @@ def create_driver(headless: bool = False, browser: str = "chromium", driver_type
 def _needs_browser(case_path: Path) -> bool:
     """扫描 case XML 及 business_call 引用的业务模型，判断是否有需要浏览器的步骤。
 
-    v11.15.2：与 rodski_cli.run 共用 core.browser_need.needs_browser（原 ski_run 自带的
+    v11.16.0：与 rodski_cli.run 共用 core.browser_need.needs_browser（原 ski_run 自带的
     业务模型判定已合并，按 driver_type 跳过规则统一）。
     """
     try:

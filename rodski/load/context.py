@@ -50,10 +50,10 @@ class SharedLoadContext:
             model_parser = ModelParser(str(model_path))
             model_registry = model_parser.models
 
-        # 解析 data（SQLite）：DataTableParser(data_dir) 构造，parse_all_tables() 加载
+        # 解析 data（SQLite 或 CSV）：DataTableParser(data_dir) 构造，parse_all_tables() 加载
         data_dir = module_dir / "data"
         data_store = DataTableParser(str(data_dir))
-        if (data_dir / "data.sqlite").exists():
+        if (data_dir / "data.sqlite").exists() or (data_dir / "_tables.csv").exists():
             data_store.parse_all_tables()
 
         # 解析 globalvalue：GlobalValueParser(globalvalue_path) 构造，parse() 解析

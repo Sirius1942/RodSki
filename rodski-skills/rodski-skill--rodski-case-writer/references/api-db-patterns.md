@@ -6,7 +6,7 @@ RodSki 接口和数据库用例使用本文。实时契约仍以 `TEST_CASE_WRIT
 
 - 新 API 用例使用 `send` 加 `verify`。
 - 不要写 `http_get`、`http_post`、`assert_json` 或 `assert_status`。
-- 请求字段放在接口模型中，输入行放在 `data.sqlite`。
+- 请求字段放在接口模型中，输入行放在数据表（CSV 或 `data.sqlite`）。
 - 通过匹配的 `_verify` 逻辑表验证响应字段。
 - 不要在 `_verify` 中将 `${Return[-1]}` 与它自身比较；期望值必须独立且有意义。
 
@@ -27,7 +27,7 @@ RodSki 接口和数据库用例使用本文。实时契约仍以 `TEST_CASE_WRIT
 
 ## DB 主路径
 
-- DB 测试使用 `DB` 加数据库模型和 `data.sqlite` 查询参数。
+- DB 测试使用 `DB` 加数据库模型和数据表查询参数。
 - DB 连接配置放在 `data/globalvalue.xml`；`password` 可写 `ENC:v1:` 密文，建连时解密（RodSki ≥ 11.15.0）。
 - SQL 不应直接嵌入 `case.xml`。
 - 查询行应有清晰的 DataID，验证行应断言真实业务值。

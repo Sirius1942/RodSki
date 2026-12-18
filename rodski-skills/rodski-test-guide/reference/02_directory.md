@@ -4,7 +4,7 @@
 
 v3.0+ 版本使用固定目录结构组织测试模块：
 
-- `data.sqlite` 是唯一测试数据文件
+- 测试数据的存储格式按模块二选一：**CSV**（`data/_tables.csv` + `data/<表名>.csv`，v11.16.0 起推荐、`rodski init` 默认）或 **data.sqlite**（旧格式）；同一模块不能两种同时存在（会报 `data_format_mixed`）
 
 ```
 product/                           ← 产品根目录（最顶层）
@@ -23,7 +23,9 @@ product/                           ← 产品根目录（最顶层）
         │       └── gen_phone.py
         ├── data/                  ← 测试数据 + 全局变量
         │   ├── globalvalue.xml    ← 全局变量（固定文件名）
-        │   └── data.sqlite        ← 所有测试数据表（唯一数据文件）
+        │   ├── _tables.csv        ← 表登记（CSV 格式；与下面 <表名>.csv 成对出现）
+        │   ├── Login.csv          ← 数据表（文件名 = 表名，首列 DataID）
+        │   └── data.sqlite        ← 旧格式：所有测试数据表（与 CSV 二选一，不能同时存在）
         ├── plan/                  ← 测试计划 XML
         │   ├── project_full.xml
         │   └── *_smoke.xml
@@ -51,7 +53,8 @@ product/                           ← 产品根目录（最顶层）
 |------|------|------|
 | case/**/*.xml | `case/` 目录（支持任意多级子目录，v11.5.0 起） | 用例定义（三阶段容器 + test_step） |
 | globalvalue.xml | `data/` 目录 | 全局变量 |
-| data.sqlite | `data/` 目录 | 所有测试数据表（唯一数据文件） |
+| CSV 数据表（CSV 格式，v11.16.0 起推荐） | `data/` 目录 | `data/_tables.csv`（表登记）+ 每表一个 `data/<表名>.csv`（首列 `DataID`，可选第二列 `_remark`，其余列为字段） |
+| data.sqlite（旧格式） | `data/` 目录 | 所有测试数据表（与 CSV 二选一；可 `rodski data convert <module> --to csv` 转换） |
 | plan/*.xml | `plan/` 目录 | 测试计划定义，每个文件一个计划 |
 | result.xml | `result/rodski_{ts}/` 目录 | 框架自动生成的测试结果（压测计划例外：`result/result_{ts}.xml`，见 §16.7） |
 | model.xml | `model/` 目录 | 元素定位模型 |
@@ -66,7 +69,7 @@ product/                           ← 产品根目录（最顶层）
 |----------|--------|--------|------------------|
 | `case.xsd` | `<cases>` | 人工 | 每个 `<case>` **必须且仅有 1 个** `<test_case>` 容器，其内 **至少 1 个**执行项；执行项可为裸 `<test_step>`，v6.3.0 起也可为 `<scenario>` 容器。`<pre_process>` / `<post_process>` 各 **0～1 个**容器，内为 **0～n 个**执行项（`<test_step>`、`<if>/<elif>/<else>`、`<loop>`、`<business_call>`）。`execute` 与 `roam` 都只能是 `是` \| `否`，`roam` 默认 `否`。`component_type`（可选）只能是 `界面` \| `接口` \| `数据库`；`roam="是"` 仅允许 `component_type` 为空或为 `界面`。每个 `test_step` 的 `action` 为 `ActionType` 枚举（见 [3.6](#36-action-与-casexsd-枚举一致)）。 |
 | `model.xsd` | `<models>` | 人工 | `<model>` 须 `name`；`<element>` 须 `name`。仅支持**完整格式**（子节点 `<type>` / `<location>` / `<desc>`），~~简化格式已移除（v5.4.0）~~。`DriverType` / `LocatorType` 取值见 [4.2](#42-元素属性说明)、[4.3](#43-定位器类型完整)。接口保留元素名：`_method`、`_url`、`_header_*`（与数据字段一一对应）。 |
-| `data.xsd` | `<datatable>` / `<datatables>` | 人工 | 已废弃（v6.0.0）。测试数据统一存储在 `data.sqlite`，验证数据表名为 `{模型名}_verify`，`table_kind='verify'`。 |
+| `data.xsd` | `<datatable>` / `<datatables>` | 人工 | 已废弃（v6.0.0）。测试数据存储在 CSV（`data/_tables.csv` + `<表名>.csv`）或 `data.sqlite`，验证数据表名为 `{模型名}_verify`，`table_kind='verify'`。 |
 | `globalvalue.xsd` | `<globalvalue>` | 人工 | 每个 `<group>` 须 `name`；**所有 group 的 `name` 全局唯一**。每组内至少一个 `<var>`，每个 `var` 须同时具备 `name` 与 `value`；**同一 group 内** `var@name` **唯一**（XSD `xs:unique`）。引用格式：`GlobalValue.组名.变量名`。 |
 | `business.xsd` | `<business_models>` | 人工 | v11.4 业务模型。`business_model` 须 `id`/`name`/`version`，内含 `nodes`/`edges`/`flows`；`flow@type` 只能是 `basic` \| `alternative` \| `exception` \| `boundary`。Case 中用 `<business_call ref flow input expect>` 引用（四个属性均必填）。详见 [第 17 章](#17-业务模型business-modelv1140)。 |
 | `result.xsd` | `<testresult>` | **框架生成** | 手工一般无需编写；结构见 [附录：测试结果 XML](#附录测试结果-xmlresultxsd)。 |
@@ -81,7 +84,7 @@ xmllint --noout --schema rodski/schemas/case.xsd rodski-demo/demosite/full/case/
 
 `case/` 支持多级嵌套后，目录与文件命名不再强制，但推荐遵循以下规范（不强制，`rodski case lint` 会对违反项给 WARNING）：
 
-**原则**：目录表达"测什么"（业务结构）；`tag` / `priority` / `plan` 表达"怎么跑"。不要建 `smoke/`、`p0/` 这类目录，测试类型用 `tag` 表达。模块 ≠ 目录：共用同一套 `model.xml` / `data.sqlite` 的用例放同一模块内用子目录组织；页面或接口集合明显独立时应拆模块（`model.xml` 规模过大时，拆模块是唯一的扩容手段，见 §4）。
+**原则**：目录表达"测什么"（业务结构）；`tag` / `priority` / `plan` 表达"怎么跑"。不要建 `smoke/`、`p0/` 这类目录，测试类型用 `tag` 表达。模块 ≠ 目录：共用同一套 `model.xml` / 数据表的用例放同一模块内用子目录组织；页面或接口集合明显独立时应拆模块（`model.xml` 规模过大时，拆模块是唯一的扩容手段，见 §4）。
 
 推荐目录结构：
 

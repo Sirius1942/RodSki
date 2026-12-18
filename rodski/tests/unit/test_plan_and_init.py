@@ -79,11 +79,17 @@ class TestInitCreatesPlanDir:
 
 
 class TestInitCreatesSqliteAndGlobalvalue:
-    """rodski init should create data/data.sqlite and data/globalvalue.xml."""
+    """rodski init should create data/_tables.csv (default) or data/data.sqlite (--data-format sqlite) and data/globalvalue.xml."""
 
-    def test_sqlite_created(self, tmp_path):
+    def test_csv_created_by_default(self, tmp_path):
         target = tmp_path / "proj"
         handle(Namespace(target=str(target), no_sqlite=False, force=False))
+        assert (target / "data" / "_tables.csv").is_file()
+        assert not (target / "data" / "data.sqlite").exists()
+
+    def test_sqlite_created_with_data_format_sqlite(self, tmp_path):
+        target = tmp_path / "proj"
+        handle(Namespace(target=str(target), no_sqlite=False, force=False, data_format="sqlite"))
         db = target / "data" / "data.sqlite"
         assert db.is_file()
         conn = sqlite3.connect(str(db))

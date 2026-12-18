@@ -137,6 +137,31 @@ class DataParseError(ParseError):
     _message_only_detail_keys = ("problems", "total")
 
 
+class DataFormatMixedError(DataParseError):
+    """v11.16.0（SSPEC-019 C-1）：同一模块同时存在 data/_tables.csv 与 data/data.sqlite。
+
+    格式按模块判断，混用时不按优先级猜（错误码 data_format_mixed）。
+    """
+
+    error_code = "SKI209"
+    code = "data_format_mixed"
+
+    def __init__(self, module_dir, **kwargs):
+        from pathlib import Path as _Path
+
+        self.module_dir = _Path(module_dir)
+        module_name = self.module_dir.name
+        details = dict(kwargs.pop("details", {}) or {})
+        details.update({"code": "data_format_mixed", "module": str(self.module_dir)})
+        super().__init__(
+            f"data_format_mixed: 模块 {module_name} 同时存在 data/_tables.csv 和 data/data.sqlite，删除其中一份"
+            f"（可用 `rodski data format {self.module_dir}` 查看格式，"
+            f"`rodski data convert {self.module_dir} --to csv|sqlite` 转换）",
+            details=details,
+            **kwargs,
+        )
+
+
 class DuplicateCaseIdInFileError(ParseError):
     """同一用例文件内 case@id 重复（含 execute="否" 的用例）。
 
@@ -691,6 +716,7 @@ ERROR_CODE_MAP.update({
     "SKI801": RoamCaseNotFoundError,
     "SKI802": RoamNotEligibleError,
     "SKI803": RoamUnsupportedCaseError,
+    "SKI209": DataFormatMixedError,
 })
 
 

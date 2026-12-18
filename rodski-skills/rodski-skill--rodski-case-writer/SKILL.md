@@ -1,6 +1,6 @@
 ---
 name: rodski-case-writer
-description: 在任意 RodSki 用例仓库中编写、修改、调试或审查 RodSki 自动化测试模块。处理 RodSki case/*.xml、model/model.xml、business/*.xml（业务模型）、data/globalvalue.xml、data/data.sqlite、plan/*.xml、TEST_CASE_WRITING_GUIDE.md 合规、RodSki CLI 校验、UI/API/DB 测试用例，或 AI 生成 RodSki 用例的风格一致性时使用。中文触发：写测试用例、修改用例、修复用例、调试失败结果、审查 RodSki 用例、检查 guide 合规、修改 case/model/data/plan、编写业务模型/business_call/场景法业务流、处理 data.sqlite/globalvalue.xml、运行 rodski dry-run、data validate 或 business validate。
+description: 在任意 RodSki 用例仓库中编写、修改、调试或审查 RodSki 自动化测试模块。处理 RodSki case/*.xml、model/model.xml、business/*.xml（业务模型）、data/globalvalue.xml、数据表（CSV data/_tables.csv + <表名>.csv 或旧格式 data/data.sqlite）、plan/*.xml、TEST_CASE_WRITING_GUIDE.md 合规、RodSki CLI 校验、UI/API/DB 测试用例，或 AI 生成 RodSki 用例的风格一致性时使用。中文触发：写测试用例、修改用例、修复用例、调试失败结果、审查 RodSki 用例、检查 guide 合规、修改 case/model/data/plan、编写业务模型/business_call/场景法业务流、处理 data.sqlite/globalvalue.xml、运行 rodski dry-run、data validate 或 business validate。
 ---
 
 # RodSki 用例编写器
@@ -28,7 +28,7 @@ AI 首轮写 RodSki 用例最常踩的坑。本表与 `rodski capabilities` 输�
 
 ## 范围与上下文
 
-在任意 RodSki 用例仓库中处理测试用例工作时使用本技能：`case/*.xml`、`model/*.xml`、`business/*.xml`、`data/globalvalue.xml`、`data/data.sqlite`、`plan/*.xml`、guide 合规、UI/API/DB 用例编写、审查、调试和 CLI 校验。处理 RodSki 框架源码或协议工作时，使用范围更广的 `rodski` 技能。
+在任意 RodSki 用例仓库中处理测试用例工作时使用本技能：`case/*.xml`、`model/*.xml`、`business/*.xml`、`data/globalvalue.xml`、数据表（CSV 或 `data/data.sqlite`）、`plan/*.xml`、guide 合规、UI/API/DB 用例编写、审查、调试和 CLI 校验。处理 RodSki 框架源码或协议工作时，使用范围更广的 `rodski` 技能。
 
 遵守目标用例仓库的本地说明（`CLAUDE.md`、`AGENTS.md` 等），优先使用其中声明的 RodSki CLI；未声明时使用 `PATH` 上的 `rodski`。本技能不假设任何固定仓库路径、业务系统或账号。
 
@@ -64,7 +64,7 @@ python3 scripts/sync_test_case_guide.py \
 
 当用户指向失败的 RodSki 结果目录，或要求诊断失败的用例运行时，先检查已编写的用例内容是否符合 `TEST_CASE_WRITING_GUIDE.md`，然后再追查运行产物。按以下顺序处理：
 
-1. `scripts/rodski_guide_slice.py --mode debug`，并在相关时同时查看目标 `case/`、`data/data.sqlite`、`model/model.xml` 和 `plan/` 文件：确认已写用例符合当前 guide 约束，尤其是 case/model/data 三元结构、受支持关键字、数据引用、通过 `type` 执行 UI 原子操作、定位器语法，以及不存在旧式或伪关键字。
+1. `scripts/rodski_guide_slice.py --mode debug`，并在相关时同时查看目标 `case/`、数据表（`data/_tables.csv` + `<表名>.csv` 或 `data/data.sqlite`）、`model/model.xml` 和 `plan/` 文件：确认已写用例符合当前 guide 约束，尤其是 case/model/data 三元结构、受支持关键字、数据引用、通过 `type` 执行 UI 原子操作、定位器语法，以及不存在旧式或伪关键字。
 2. `scripts/rodski_result_diagnose.py --result-dir <result-dir>`：手动追日志前，先拿到首个失败步骤、last-ok/next-failed 步骤、截图路径和可能的编辑面。
 3. 用例慢、不稳定或属于长流程时运行 `scripts/rodski_slow_steps.py --result-dir <result-dir>`：识别定位器 fallback、固定等待和重试热点。
 4. `execution_summary.json`：重建步骤时间线；确认哪些步骤通过，以及失败前最后已知状态。
@@ -73,17 +73,17 @@ python3 scripts/sync_test_case_guide.py \
 7. `screenshots/*failure.png` 以及失败前紧邻的几张截图：检查实际页面状态。
 8. `recordings/*.webm`：仅当截图无法解释动态跳转时使用。
 9. `case/<case-name>.xml`：看到运行失败步骤后，将其映射回精确的用例编排。
-10. `data/data.sqlite`：检查失败步骤引用的表达式、输入值和期望值。
+10. 数据表（CSV 或 `data/data.sqlite`）：检查失败步骤引用的表达式、输入值和期望值。
 11. `model/model.xml`：仅当失败涉及 click、locate、verify、type 或类似模型绑定行为时检查定位器。
 12. `data/globalvalue.xml`：仅当怀疑环境、URL、账号或全局变量值时检查。
 
 ## 编写规则
 
 - 将本地 `TEST_CASE_WRITING_GUIDE.md` 视为只读参考材料和用例编写核心约束：用例设计必须符合其要求。结合当前 CLI `--version`/`--help` 和目标模块现有风格，把它们作为实时事实来源。受支持关键字、定位器类型和特殊值的**权威清单以 `rodski capabilities` 为准**（当前 CLI 顶层 `--help` 列出 `capabilities` 时调用，取其 `supported_keywords`/`locator_types`/`special_values`）；本技能、`CLAUDE.md`/`AGENTS.md`、参考笔记和 guide 里出现的关键字名单只是示例和常见幻觉提示，不要当成完整白名单或硬编码事实来源。如果本技能、参考笔记、capabilities 输出、XSD 或 guide 相互冲突，不要静默猜测；运行最窄的 dry-run/help 检查并报告不一致。
-- 保持 RodSki 三元结构一致：Case 只编排动作，Model 定义 UI 元素/API 字段/DB 字段，输入和期望数据放在 `data/data.sqlite`；全局变量放在 `data/globalvalue.xml`。
+- 保持 RodSki 三元结构一致：Case 只编排动作，Model 定义 UI 元素/API 字段/DB 字段，输入和期望数据放在数据表（CSV 或 `data/data.sqlite`）；全局变量放在 `data/globalvalue.xml`。
 - **何时用全局变量**（`data/globalvalue.xml`，引用写 `GlobalValue.组名.变量名`，Case 的 `data`、数据表字段值、模型里都能用）：判断标准是"换一个环境就要改"或"整个模块共用、与单条用例无关"。
   - 该用：站点 URL / API 基址、与环境绑定的测试账号、数据库连接组（与模型 `connection` 同名）、移动端 `Platform/UDID/AppPackage`（`Platform` 取 `android` / `ios` / `harmony`）、框架执行策略 `DefaultValue.WaitTime`（毫秒）/ `AutoWait`（毫秒，所有查找测试对象步骤的自动等待上限；不设置默认 10000，`0` = 关闭）/ `DialogPolicy` / `SessionMode` / `EvidenceMode`。
-  - 不该用：单条用例的输入与期望值（放 `data.sqlite`）、运行时产生的值（订单号、token → `set/get`、`${Return[-N]}`、`auto_capture`）、只有一两条用例用到的常量、生产或个人真实凭据。
+  - 不该用：单条用例的输入与期望值（放数据表）、运行时产生的值（订单号、token → `set/get`、`${Return[-N]}`、`auto_capture`）、只有一两条用例用到的常量、生产或个人真实凭据。
   - 用例、模型、数据表里不要写死环境地址；写成 `GlobalValue.DefaultValue.URL/...`，换环境时只改 `globalvalue.xml`（与 `rodski-skill--switch-rodski-env` 的约定一致）。详见 GUIDE §6.0。
 - 导航使用 `navigate`。不要写 `open`。
 - 对于跨平台或跨角色 UI 流程，例如在不同门户、不同租户或不同权限角色之间切换，不要只在同一浏览器会话里用 `navigate` 跳到另一个 URL 来切换身份。当当前 guide/CLI/dry-run 确认支持的浏览器生命周期后，使用 `close -> navigate -> login -> verify`：切换平台/角色前关闭当前浏览器，让下一个 `navigate` 创建新浏览器，以新角色认证，并验证角色特定首页或身份标识。仅在同一平台、同一已认证角色内使用普通 `navigate`。
@@ -140,7 +140,7 @@ python3 scripts/rodski_case_guard.py \
 - `references/locator-failures.md`：定位失败、优先级、等待、重试和性能分诊模式。
 - `references/mobile-platforms.md`：移动端平台（Android / iOS / 鸿蒙 harmony）写法速查、设备号规则、鸿蒙支持的定位类型与限制。
 - `references/business-model.md`：业务模型（`business/*.xml` + `<business_call>`）的编写规则、数据表约定、校验命令和常见错误。
-- `scripts/rodski_case_guard.py`：常见 RodSki 幻觉、过多固定 `wait`、结构漂移的静态 guard；并校验 case 内 `@model`/裸 DataID/`GlobalValue.Group.Var` 能否在同模块 model.xml、data.sqlite、globalvalue.xml 解析（dry-run 不查这些跨文件引用）。
+- `scripts/rodski_case_guard.py`：常见 RodSki 幻觉、过多固定 `wait`、结构漂移的静态 guard；并校验 case 内 `@model`/裸 DataID/`GlobalValue.Group.Var` 能否在同模块 model.xml、数据表（CSV 或 data.sqlite）、globalvalue.xml 解析（dry-run 不查这些跨文件引用）。
 - `scripts/rodski_preflight.py`：用例完成前的一条龙校验，按序跑 capabilities → guard → data validate → dry-run，首个失败步骤短路并指出失败点。整模块收尾校验优先用它。
 - `scripts/rodski_guide_slice.py`：只打印 UI/API/DB/plan/long-flow/debug 工作相关的 guide 章节。
 - `scripts/rodski_module_inventory.py`：汇总模块的 case/model/data/plan 三元结构和常见交叉引用缺口。

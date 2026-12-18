@@ -27,7 +27,7 @@ def setup_parser(subparsers):
     sub.add_parser("gen-key", help="生成一把新密钥（输出到 stdout）")
     sub.add_parser("encrypt", help="加密明文：管道输入读 stdin，终端下交互输入（不回显）")
     check = sub.add_parser("check", help="检查模块内全部 ENC:v1: 密文能否用当前密钥解密（不输出明文）")
-    check.add_argument("module", help="测试模块目录（含 data/globalvalue.xml / data/data.sqlite）")
+    check.add_argument("module", help="测试模块目录（含 data/globalvalue.xml 与 CSV 数据表或 data/data.sqlite）")
 
 
 def _read_plaintext() -> str:

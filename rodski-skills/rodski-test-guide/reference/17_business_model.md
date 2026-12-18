@@ -12,7 +12,7 @@
 |------|------|------|
 | 业务模型 | `business/*.xml` | 节点、条件边、合法业务流（路径） |
 | 执行模型 | `model/model.xml` | 节点步骤引用的 UI / 接口 / DB 模型（与普通 Case 相同） |
-| 数据 | `data/data.sqlite` | 业务输入表 `<业务模型id>`、期望表 `<业务模型id>_verify` |
+| 数据 | `data/` 下的 CSV 或 `data/data.sqlite` | 业务输入表 `<业务模型id>`、期望表 `<业务模型id>_verify` |
 | Case | `case/*.xml` | 测试意图：选哪条 flow、用哪行输入、对照哪行期望 |
 
 ### 17.2 目录
@@ -133,7 +133,7 @@ product/{项目}/{模块}/
 - `flow` 只是**测试目标和断言**，不会强制选边或跳过节点；实际路径由输入数据和真实业务结果决定
 - 以下任一情况 `business_call` 失败，Case 随之失败：实际路径 ≠ flow 路径；Verify 字段不一致；边条件未唯一命中；节点步骤执行失败
 - 一个 Case 通常只验证一条 flow；覆盖多条路径请写多个 Case（如成功 / 凭据错误 / 账号锁定各一个）
-- 只有 `<business_call>`、没有直接浏览器 `<test_step>` 的用例，按所引用业务模型节点里的步骤决定是否启用浏览器（v11.15.2 修复）：业务模型含 UI 步骤（`navigate` 到网页 / `type` / `verify` 等）启用浏览器；只含接口 `send` / 数据库 `DB` 或移动端 / 桌面端 / gui_agent 步骤时不启用。`navigate` 到 `app://android|ios|harmony` 的移动端 App URI 不启用浏览器
+- 只有 `<business_call>`、没有直接浏览器 `<test_step>` 的用例，按所引用业务模型节点里的步骤决定是否启用浏览器（v11.16.0 修复）：业务模型含 UI 步骤（`navigate` 到网页 / `type` / `verify` 等）启用浏览器；只含接口 `send` / 数据库 `DB` 或移动端 / 桌面端 / gui_agent 步骤时不启用。`navigate` 到 `app://android|ios|harmony` 的移动端 App URI 不启用浏览器
 
 ### 17.8 结果与覆盖率
 
@@ -158,7 +158,7 @@ rodski business debug     <module> --id login_flow --flow F_LOGIN_SUCCESS \
 1. 先画业务图：入口 → 动作节点 → 判定点 → 各终点，确认每个分支的判定字段来自真实响应
 2. 写 `business/business.xml`，为每条合法路径定义 flow（至少一条 `basic`）
 3. 运行 `rodski business validate`，再用 `graph --format mermaid` 目视检查
-4. 在 `data.sqlite` 建 `B` / `B_verify` 表，按 flow 准备成对的 DataID
+4. 在数据表（CSV 或 `data.sqlite`）建 `B` / `B_verify` 表，按 flow 准备成对的 DataID
 5. 每条 flow 写一个 Case 的 `<business_call>`，运行后用 `business coverage` 检查覆盖
 
 ---

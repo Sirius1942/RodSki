@@ -58,15 +58,15 @@
 | 逻辑表 | `{模型名}` | `{模型名}` | `{模型名}_verify` |
 | 匹配规则 | 元素 name = field name | 元素 name = field name | 元素 name = field name |
 
-> **数据表命名规则**：模型名 = 逻辑表名（强制一致）。Case 的 `data` 属性只写 `DataID`，不写表名前缀。逻辑表来自 `data.sqlite`。
+> **数据表命名规则**：模型名 = 逻辑表名（强制一致）。Case 的 `data` 属性只写 `DataID`，不写表名前缀。逻辑表来自 CSV 或 `data.sqlite`。
 
 #### 接口测试：send + verify
 
 接口测试不再使用独立 HTTP 关键字，而是通过 **send / verify** 批量模式完成：
 
 1. **接口模型**：在 model.xml 中定义接口元素，包含 `_method`（请求方式）、`_url`（请求地址）、`_header_*`（请求头）以及接口字段
-2. **send 发送请求**：`send LoginAPI D001` → 从 `LoginAPI` 模型获取请求方式和 URL，从逻辑表 `LoginAPI` 取值（来源为 `data.sqlite`），发送 HTTP 请求
-3. **verify 验证响应**：`verify LoginAPI V001` → 从逻辑表 `LoginAPI_verify` 取期望值（来源为 `data.sqlite`），与 send 的响应比较
+2. **send 发送请求**：`send LoginAPI D001` → 从 `LoginAPI` 模型获取请求方式和 URL，从逻辑表 `LoginAPI` 取值（来源为 CSV 或 `data.sqlite`），发送 HTTP 请求
+3. **verify 验证响应**：`verify LoginAPI V001` → 从逻辑表 `LoginAPI_verify` 取期望值（来源为 CSV 或 `data.sqlite`），与 send 的响应比较
 
 **接口模型元素命名约定**：
 
@@ -96,7 +96,7 @@
 </model>
 ```
 
-**数据表（`data.sqlite` 中的 `LoginAPI` 表）**：
+**数据表（CSV 或 `data.sqlite` 中的 `LoginAPI` 表）**：
 
 ```xml
 <datatable name="LoginAPI">
@@ -107,7 +107,7 @@
 </datatable>
 ```
 
-**验证数据表（`data.sqlite` 中的 `LoginAPI_verify` 表）**：
+**验证数据表（CSV 或 `data.sqlite` 中的 `LoginAPI_verify` 表）**：
 
 ```xml
 <datatable name="LoginAPI_verify">
@@ -155,7 +155,7 @@ DB 用例格式：
 - **model 属性**：填写 `type="database"` 的模型名（如 `QuerySQL`）
 - **data 属性**：填写该模型对应逻辑表中的 DataID（如 `Q001`）
 - 数据行可通过 `query` 字段引用模型内定义的 query，也可以通过 `sql` 字段直接提供 SQL
-- 数据源为 `data.sqlite`
+- 数据源为 CSV 或 `data.sqlite`
 
 ### 8.5 高级关键字
 

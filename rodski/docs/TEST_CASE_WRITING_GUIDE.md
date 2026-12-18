@@ -1,7 +1,7 @@
 # RodSki 用例编写指南
 
-**版本**: v11.15.0
-**日期**: 2026-12-07
+**版本**: v11.16.0
+**日期**: 2026-12-17
 **适用框架**: RodSki v11.10.0+
 
 ---
@@ -44,13 +44,13 @@ RodSki 的用例由三部分组成：
 |---------|------|---------|
 | 关键字 | 定义操作类型（type UI输入 / send 接口请求 / verify 批量验证 …） | Case XML 的 `action` 属性 |
 | 模型 | 定义页面元素 / 接口字段的定位信息 | model.xml 文件 |
-| 数据 | 定义输入值 / 期望值 / 配置参数 | `data/` 目录下的 `data.sqlite`（必须） + `globalvalue.xml` |
+| 数据 | 定义输入值 / 期望值 / 配置参数 | `data/` 目录下的 CSV 数据表（推荐，`_tables.csv` + `<表名>.csv`）或 `data.sqlite`（旧格式，二选一，不能混用） + `globalvalue.xml` |
 
 这三者的协作方式：
 
-- **type（UI 写入）**：关键字 `type` + 模型 `Login` + 数据 `L001` → 框架遍历 Login 模型的每个元素，从逻辑表 `Login` 取对应字段的值（来源为 `data.sqlite`），逐一输入到界面
-- **send（接口请求）**：关键字 `send` + 模型 `LoginAPI` + 数据 `D001` → 框架从 LoginAPI 模型获取请求方式和 URL，从逻辑表 `LoginAPI` 取字段值（来源为 `data.sqlite`），发送 HTTP 请求
-- **verify（验证）**：关键字 `verify` + 模型 `Login` + 数据 `V001` → 框架遍历 Login 模型的每个元素，从界面/接口读取实际值，与逻辑表 `Login_verify` 中的期望值逐字段比较（来源为 `data.sqlite`）
+- **type（UI 写入）**：关键字 `type` + 模型 `Login` + 数据 `L001` → 框架遍历 Login 模型的每个元素，从逻辑表 `Login` 取对应字段的值（来源为 CSV 或 `data.sqlite`），逐一输入到界面
+- **send（接口请求）**：关键字 `send` + 模型 `LoginAPI` + 数据 `D001` → 框架从 LoginAPI 模型获取请求方式和 URL，从逻辑表 `LoginAPI` 取字段值（来源为 CSV 或 `data.sqlite`），发送 HTTP 请求
+- **verify（验证）**：关键字 `verify` + 模型 `Login` + 数据 `V001` → 框架遍历 Login 模型的每个元素，从界面/接口读取实际值，与逻辑表 `Login_verify` 中的期望值逐字段比较（来源为 CSV 或 `data.sqlite`）
 
 **关键规则：模型元素 name = 数据表字段 name**。这是整个框架运转的基础。
 
@@ -60,7 +60,7 @@ RodSki 的用例由三部分组成：
 
 v3.0+ 版本使用固定目录结构组织测试模块：
 
-- `data.sqlite` 是唯一测试数据文件
+- 测试数据的存储格式按模块二选一：**CSV**（`data/_tables.csv` + `data/<表名>.csv`，v11.16.0 起推荐、`rodski init` 默认）或 **data.sqlite**（旧格式）；同一模块不能两种同时存在（会报 `data_format_mixed`）
 
 ```
 product/                           ← 产品根目录（最顶层）
@@ -79,7 +79,9 @@ product/                           ← 产品根目录（最顶层）
         │       └── gen_phone.py
         ├── data/                  ← 测试数据 + 全局变量
         │   ├── globalvalue.xml    ← 全局变量（固定文件名）
-        │   └── data.sqlite        ← 所有测试数据表（唯一数据文件）
+        │   ├── _tables.csv        ← 表登记（CSV 格式；与下面 <表名>.csv 成对出现）
+        │   ├── Login.csv          ← 数据表（文件名 = 表名，首列 DataID）
+        │   └── data.sqlite        ← 旧格式：所有测试数据表（与 CSV 二选一，不能同时存在）
         ├── plan/                  ← 测试计划 XML
         │   ├── project_full.xml
         │   └── *_smoke.xml
@@ -107,7 +109,8 @@ product/                           ← 产品根目录（最顶层）
 |------|------|------|
 | case/**/*.xml | `case/` 目录（支持任意多级子目录，v11.5.0 起） | 用例定义（三阶段容器 + test_step） |
 | globalvalue.xml | `data/` 目录 | 全局变量 |
-| data.sqlite | `data/` 目录 | 所有测试数据表（唯一数据文件） |
+| CSV 数据表（CSV 格式，v11.16.0 起推荐） | `data/` 目录 | `data/_tables.csv`（表登记）+ 每表一个 `data/<表名>.csv`（首列 `DataID`，可选第二列 `_remark`，其余列为字段） |
+| data.sqlite（旧格式） | `data/` 目录 | 所有测试数据表（与 CSV 二选一；可 `rodski data convert <module> --to csv` 转换） |
 | plan/*.xml | `plan/` 目录 | 测试计划定义，每个文件一个计划 |
 | result.xml | `result/rodski_{ts}/` 目录 | 框架自动生成的测试结果（压测计划例外：`result/result_{ts}.xml`，见 §16.7） |
 | model.xml | `model/` 目录 | 元素定位模型 |
@@ -122,7 +125,7 @@ product/                           ← 产品根目录（最顶层）
 |----------|--------|--------|------------------|
 | `case.xsd` | `<cases>` | 人工 | 每个 `<case>` **必须且仅有 1 个** `<test_case>` 容器，其内 **至少 1 个**执行项；执行项可为裸 `<test_step>`，v6.3.0 起也可为 `<scenario>` 容器。`<pre_process>` / `<post_process>` 各 **0～1 个**容器，内为 **0～n 个**执行项（`<test_step>`、`<if>/<elif>/<else>`、`<loop>`、`<business_call>`）。`execute` 与 `roam` 都只能是 `是` \| `否`，`roam` 默认 `否`。`component_type`（可选）只能是 `界面` \| `接口` \| `数据库`；`roam="是"` 仅允许 `component_type` 为空或为 `界面`。每个 `test_step` 的 `action` 为 `ActionType` 枚举（见 [3.6](#36-action-与-casexsd-枚举一致)）。 |
 | `model.xsd` | `<models>` | 人工 | `<model>` 须 `name`；`<element>` 须 `name`。仅支持**完整格式**（子节点 `<type>` / `<location>` / `<desc>`），~~简化格式已移除（v5.4.0）~~。`DriverType` / `LocatorType` 取值见 [4.2](#42-元素属性说明)、[4.3](#43-定位器类型完整)。接口保留元素名：`_method`、`_url`、`_header_*`（与数据字段一一对应）。 |
-| `data.xsd` | `<datatable>` / `<datatables>` | 人工 | 已废弃（v6.0.0）。测试数据统一存储在 `data.sqlite`，验证数据表名为 `{模型名}_verify`，`table_kind='verify'`。 |
+| `data.xsd` | `<datatable>` / `<datatables>` | 人工 | 已废弃（v6.0.0）。测试数据存储在 CSV（`data/_tables.csv` + `<表名>.csv`）或 `data.sqlite`，验证数据表名为 `{模型名}_verify`，`table_kind='verify'`。 |
 | `globalvalue.xsd` | `<globalvalue>` | 人工 | 每个 `<group>` 须 `name`；**所有 group 的 `name` 全局唯一**。每组内至少一个 `<var>`，每个 `var` 须同时具备 `name` 与 `value`；**同一 group 内** `var@name` **唯一**（XSD `xs:unique`）。引用格式：`GlobalValue.组名.变量名`。 |
 | `business.xsd` | `<business_models>` | 人工 | v11.4 业务模型。`business_model` 须 `id`/`name`/`version`，内含 `nodes`/`edges`/`flows`；`flow@type` 只能是 `basic` \| `alternative` \| `exception` \| `boundary`。Case 中用 `<business_call ref flow input expect>` 引用（四个属性均必填）。详见 [第 17 章](#17-业务模型business-modelv1140)。 |
 | `result.xsd` | `<testresult>` | **框架生成** | 手工一般无需编写；结构见 [附录：测试结果 XML](#附录测试结果-xmlresultxsd)。 |
@@ -137,7 +140,7 @@ xmllint --noout --schema rodski/schemas/case.xsd rodski-demo/demosite/full/case/
 
 `case/` 支持多级嵌套后，目录与文件命名不再强制，但推荐遵循以下规范（不强制，`rodski case lint` 会对违反项给 WARNING）：
 
-**原则**：目录表达"测什么"（业务结构）；`tag` / `priority` / `plan` 表达"怎么跑"。不要建 `smoke/`、`p0/` 这类目录，测试类型用 `tag` 表达。模块 ≠ 目录：共用同一套 `model.xml` / `data.sqlite` 的用例放同一模块内用子目录组织；页面或接口集合明显独立时应拆模块（`model.xml` 规模过大时，拆模块是唯一的扩容手段，见 §4）。
+**原则**：目录表达"测什么"（业务结构）；`tag` / `priority` / `plan` 表达"怎么跑"。不要建 `smoke/`、`p0/` 这类目录，测试类型用 `tag` 表达。模块 ≠ 目录：共用同一套 `model.xml` / 数据表的用例放同一模块内用子目录组织；页面或接口集合明显独立时应拆模块（`model.xml` 规模过大时，拆模块是唯一的扩容手段，见 §4）。
 
 推荐目录结构：
 
@@ -760,7 +763,7 @@ model.xml 元素 name  ===  数据表 XML 的 field name
 ```
 
 ```xml
-<!-- data.sqlite 中的 Login 表 -->
+<!-- 数据表（CSV 的 Login.csv 或 data.sqlite 中的 Login 表） -->
 <datatable name="Login">
   <row id="L001" remark="有效">
     <field name="username">admin</field>     ← name 与 model 一致
@@ -800,20 +803,42 @@ model.xml 元素 name  ===  数据表 XML 的 field name
 
 ### 5.1 数据存储
 
-所有测试数据统一存储在 `data/data.sqlite`，使用 EAV 元表结构：
+v11.16.0（SSPEC-019 C-1）起同时支持两种存储格式，**按模块二选一，推荐 CSV**；同一模块里 `data/_tables.csv` 与 `data/data.sqlite` 同时存在会报 `data_format_mixed`（`rodski run` / `dry-run` / `data validate` 都在执行前拒绝），同一项目的不同模块可以用不同格式。
 
-| 元表 | 说明 |
-|------|------|
-| `rs_datatable` | 逻辑表注册（`table_name` = 模型名） |
-| `rs_datatable_field` | 字段 schema（每张表的字段列表） |
-| `rs_row` | 数据行（`data_id`） |
-| `rs_field` | 字段值 |
+**CSV 格式（推荐）**：
+
+```
+<模块>/data/
+  _tables.csv            # 表登记：table_name,table_kind,model_name,row_mode,remark
+  Login.csv              # 数据表：文件名 = 表名 = 模型名
+  Login_verify.csv       # 验证表：模型名 + _verify
+  LoginFlow_matrix.csv   # 驱动表（table_kind=driver）
+```
+
+- `_tables.csv` 表头固定 `table_name,table_kind,model_name,row_mode,remark`（与 `rs_datatable` 同义，不含 `updated_at`，由 Git 记录）；登记的每张表都要有同名 `<表名>.csv`，多出或缺少文件都是校验错误
+- 表文件首列固定为 `DataID`（对应 `rs_row.data_id`）；第二列**可选** `_remark`（行备注）；其余列是字段，表头顺序就是字段顺序。系统列只有 `DataID` 与 `_remark` 两个；其他以下划线开头的字段名照常允许（如接口模型的 `_method`、`_url`、`_header_*`，Owner 2026-12-17 决定）
+- `table_kind` 取值：`data`（输入数据表）/ `verify`（验证数据表，`_verify` 后缀）/ `driver`（v11.9.0 数据驱动表，`model_name` 写绑定用例 `文件::用例ID`，见 [§10.10](#1010-计划级数据驱动v1190)）
+- **行顺序 = 文件里的顺序**（驱动表的实例顺序就是行顺序）；值全部是文本，`BLANK` / `NULL` / `NONE`、Return 引用、UI 动作关键字、JSON 操作符照常写在值里
+- 编码 UTF-8、换行 LF；写入不带 BOM，读取兼容 BOM（Excel 另存的文件可读）；RFC 4180 转义（含逗号、双引号、换行的值加双引号，内部双引号写两个）
+- **空单元格**等同空字符串（与 sqlite 一致，保证无损互转）；`rodski data validate` 会给出 `empty_cell` 警告，建议改成 `BLANK` / `NULL` / `NONE`
+- 含逗号、引号、换行的值在 Excel 中可编辑，但 Excel 另存可能改动长数字、日期和引号，提交前请跑 `rodski data validate`
+
+**data.sqlite 格式（旧格式，继续支持）**：使用 EAV 元表结构（`rs_datatable` / `rs_datatable_field` / `rs_row` / `rs_field`）。两种格式加载后运行时行为完全一致，可无损互转：
+
+```bash
+rodski data format <module>                          # csv / sqlite / none / mixed
+rodski data convert <module> --to csv [--check]      # sqlite → CSV（--check 只做往返校验、不写文件）
+rodski data convert <module> --to sqlite             # CSV → sqlite（默认成功后删除原格式文件）
+```
+
+- 转换命令输出 `--json`：`{"module","from","to","tables":[{"name","kind","rows","fields"}],"diff":[...],"warnings":[...]}`；退出码 `0` 成功、`1` 校验失败或往返不一致（不写文件）、`2` 参数 / 状态错误（模块不存在、已是目标格式、处于混用状态）
+- `--keep-source` 仅供调试：保留原格式文件会使模块处于混用状态，不能执行
 
 **约束：**
 - 逻辑表名必须与模型名一致
 - 同一逻辑表所有行的字段集合必须完全一致（与 schema 一致）
 - `table_kind` 取值：`data`（输入数据表）/ `verify`（验证数据表，`_verify` 后缀）/ `driver`（v11.9.0 数据驱动表，见 [§10.10](#1010-计划级数据驱动v1190)）
-- v6.7.6 起，SQLite 数据表严格校验字段一致性。同一逻辑表的每一行必须包含 schema 声明的全部字段。缺字段必须显式填写 BLANK、NULL 或 NONE。
+- v6.7.6 起，数据表严格校验字段一致性（CSV 与 SQLite 相同）：同一逻辑表的每一行必须包含 schema 声明的全部字段。缺字段必须显式填写 BLANK、NULL 或 NONE。
 
 ### 5.2 写入数据的方式
 
@@ -824,7 +849,7 @@ rodski data import <module>            # 默认跳过已存在的表
 rodski data import <module> --overwrite  # 覆盖已存在的表
 ```
 
-`import` 读取模块 `data/` 下的 `data.xml` / `data_verify.xml`。写库前逐表校验字段集合：同一张表中有行缺字段时，逐行列出 `表.行: missing=[...]`，**整体不写入**、退出码 1（v11.8.23）。先在 XML 中为缺的字段补 `BLANK` / `NULL` / `NONE` 再导入。
+`import` 读取模块 `data/` 下的 `data.xml` / `data_verify.xml`，写入 `data/data.sqlite`（旧格式；要 CSV 请接着 `rodski data convert <module> --to csv`）。写库前逐表校验字段集合：同一张表中有行缺字段时，逐行列出 `表.行: missing=[...]`，**整体不写入**、退出码 1（v11.8.23）。先在 XML 中为缺的字段补 `BLANK` / `NULL` / `NONE` 再导入。
 
 XML 格式（仅用于迁移，不再作为运行时数据源）：
 ```xml
@@ -843,7 +868,27 @@ XML 格式（仅用于迁移，不再作为运行时数据源）：
 </datatables>
 ```
 
-#### 方式二：直接写入 SQLite
+#### 方式二：直接写入 CSV（推荐）
+
+编辑 `data/_tables.csv` 与 `data/<表名>.csv`（或用 `rodski data add-row` / `set` / `add-field` / `create-driver`）：
+
+```csv
+# _tables.csv
+table_name,table_kind,model_name,row_mode,remark
+Login,data,Login,standard,
+Login_verify,verify,Login_verify,standard,
+
+# Login.csv
+DataID,_remark,username,password
+L001,管理员,admin,admin123
+L002,普通用户,testuser,test123
+
+# Login_verify.csv
+DataID,_remark,welcomeMsg
+V001,,欢迎, admin
+```
+
+#### 方式三：直接写入 SQLite（旧格式）
 
 ```sql
 -- 1. 注册逻辑表
@@ -915,13 +960,17 @@ rodski data validate <module> [--orphans]
 # 只读导出全部数据（stdout，稳定排序，便于 diff / 评审；默认 yaml）
 rodski data dump <module> [--format yaml|json]
 
+# 模块数据表格式（csv / sqlite / none / mixed）与格式转换（v11.16.0）
+rodski data format <module> [--json]
+rodski data convert <module> --to csv|sqlite [--check] [--keep-source] [--json]
+
 # 从 XML 迁移数据到 data.sqlite
 rodski data import <module> [--overwrite]
 
 # 为逻辑表新增字段，并给所有已有行回填默认值（默认 BLANK）
 rodski data add-field <module> <table> <field> [--default BLANK]
 
-# 行级编辑（v11.6.0）：直接改 data.sqlite，改完即可重跑，无需 import
+# 行级编辑（v11.6.0）：直接改当前格式的数据表（CSV 则改写对应 csv 文件，保持行顺序、diff 最小），改完即可重跑，无需 import
 rodski data set <module> <table> <data_id> field=value [field=value ...]   # 修改已有行
 rodski data add-row <module> <table> <data_id> field=value [...] [--remark 备注]   # 新增行：必须给出完整字段集合
 rodski data delete-row <module> <table> <data_id>                          # 删除行
@@ -1011,7 +1060,7 @@ verify 中：`BLANK` 在 UI / DB 模型跳过、接口模型期望空字符串�
 #### 示例：含动作关键字的数据表
 
 ```xml
-<!-- data.sqlite 中的 Login 表 -->
+<!-- 数据表（CSV 的 Login.csv 或 data.sqlite 中的 Login 表） -->
 <datatable name="Login">
   <row id="L001" remark="管理员登录">
     <field name="username">admin</field>
@@ -1038,7 +1087,7 @@ Case XML 写 `type Login L001` 时，框架遍历 Login 模型：
 DB 关键字使用的数据行也属于普通逻辑表，默认表名与数据库模型名一致，例如 `QuerySQL`。
 
 ```xml
-<!-- data.sqlite 中的 QuerySQL 表：同表混用 query 行和 sql 行时，所有行都带齐 query/sql/operation，不用的填 BLANK -->
+<!-- 数据表（CSV 或 data.sqlite）中的 QuerySQL 表：同表混用 query 行和 sql 行时，所有行都带齐 query/sql/operation，不用的填 BLANK -->
 <datatable name="QuerySQL">
   <row id="Q001" remark="查询总数">
     <field name="query">count</field>
@@ -1082,7 +1131,7 @@ Return 引用**应写在数据表的字段值中**，不应直接写在 Case XML
 示例：验证上一步创建的物品
 
 ```xml
-<!-- data.sqlite 中的 UI 验证表 -->
+<!-- 数据表（CSV 或 data.sqlite）中的 UI 验证表 -->
 <datatable name="ItemDetail_verify">
   <row id="V001" remark="验证新物品名称">
     <field name="itemName">${Return[-1]}</field>
@@ -1169,7 +1218,7 @@ UI 模型的 `verify` 会在自动等待 `DefaultValue.AutoWait` 毫秒内（例
 
 ### 6.0 什么时候用全局变量
 
-**判断标准：这个值是否"换一个环境就要改"，或者"整个模块共用、与单条用例无关"。** 是，就放 `globalvalue.xml`；否，就放 `data.sqlite` 或运行时变量。
+**判断标准：这个值是否"换一个环境就要改"，或者"整个模块共用、与单条用例无关"。** 是，就放 `globalvalue.xml`；否，就放数据表（CSV 或 `data.sqlite`）或运行时变量。
 
 **该用全局变量**
 
@@ -1186,7 +1235,7 @@ UI 模型的 `verify` 会在自动等待 `DefaultValue.AutoWait` 毫秒内（例
 
 | 值 | 应该放在 | 原因 |
 |----|----------|------|
-| 某条用例的输入数据、期望值 | `data.sqlite` 的数据表 / `_verify` 表 | 用例数据要跟用例一起维护、按 DataID 引用（[§5](#5-数据表--测试数据编写)） |
+| 某条用例的输入数据、期望值 | CSV 或 `data.sqlite` 的数据表 / `_verify` 表 | 用例数据要跟用例一起维护、按 DataID 引用（[§5](#5-数据表--测试数据编写)） |
 | 运行时产生的值（订单号、token、接口返回字段） | `set` / `get` 命名变量、`${Return[-N]}`、模型 `auto_capture` | 每次运行都不同，写死在全局变量里会过期 |
 | 生产环境或个人的真实密码、密钥 | 不要写进任何被提交的文件；使用测试环境专用账号 | 避免把敏感信息提交进仓库（CORE §16.2）。测试账号的密码需要放进 globalvalue 时写 `ENC:v1:` 密文（v11.15.0，见 [§6.6](#66-密码用密文v11150)） |
 | 只有一两条用例用到的常量 | 这些用例自己的数据行 | 全局变量越少越好找，不要把它当"公共常量池" |
@@ -1468,7 +1517,7 @@ Return 引用**只应出现在数据表 XML 的 field 值中**，不要写在 Ca
 正确做法：
 
 ```xml
-<!-- data.sqlite 中的 UI 验证表 -->
+<!-- 数据表（CSV 或 data.sqlite）中的 UI 验证表 -->
 <datatable name="OrderDetail_verify">
   <row id="V001" remark="验证订单号">
     <field name="orderNo">ORD-20260411-001</field>
@@ -1539,7 +1588,7 @@ Return 引用**只应出现在数据表 XML 的 field 值中**，不要写在 Ca
 
 <!-- 在后续步骤中使用命名变量 -->
 <test_step action="send" model="OrderAPI" data="O001"/>
-<!-- data.sqlite 中: <field name="_header_Authorization">Bearer ${auth_token}</field> -->
+<!-- 数据表中: <field name="_header_Authorization">Bearer ${auth_token}</field> -->
 ```
 
 **进阶写法（Return 索引）：**
@@ -1549,7 +1598,7 @@ Return 索引适合步骤紧邻且无歧义的场景：
 ```xml
 <test_step action="send" model="LoginAPI" data="L001"/>
 <test_step action="send" model="OrderAPI" data="O001"/>
-<!-- data.sqlite 中 OrderAPI.O001: <field name="_header_Authorization">Bearer ${Return[-1].token}</field> -->
+<!-- 数据表中 OrderAPI.O001: <field name="_header_Authorization">Bearer ${Return[-1].token}</field> -->
 <!-- 注意：接口 / DB 模型的 _verify 表中不能写 ${Return[-1]}（见 7.4） -->
 ```
 
@@ -1584,7 +1633,7 @@ Return 索引适合步骤紧邻且无歧义的场景：
 ```
 
 **数据生成类函数（`random` / `date` / `timestamp*`）不能写在 `set` 里** —— 会导致用例
-不可复现（重跑、`loop` 迭代都会重新求值）。这类数据请放在 `data.sqlite` 字段值中：
+不可复现（重跑、`loop` 迭代都会重新求值）。这类数据请放在数据表（CSV 或 `data.sqlite`）字段值中：
 
 ```sql
 -- ✅ 数据表字段值中允许
@@ -1727,15 +1776,15 @@ INSERT INTO rs_field VALUES ('PayAPI', 'D001', 'txn_no', 'TXN${date(today, %Y%m%
 | 逻辑表 | `{模型名}` | `{模型名}` | `{模型名}_verify` |
 | 匹配规则 | 元素 name = field name | 元素 name = field name | 元素 name = field name |
 
-> **数据表命名规则**：模型名 = 逻辑表名（强制一致）。Case 的 `data` 属性只写 `DataID`，不写表名前缀。逻辑表来自 `data.sqlite`。
+> **数据表命名规则**：模型名 = 逻辑表名（强制一致）。Case 的 `data` 属性只写 `DataID`，不写表名前缀。逻辑表来自 CSV 或 `data.sqlite`。
 
 #### 接口测试：send + verify
 
 接口测试不再使用独立 HTTP 关键字，而是通过 **send / verify** 批量模式完成：
 
 1. **接口模型**：在 model.xml 中定义接口元素，包含 `_method`（请求方式）、`_url`（请求地址）、`_header_*`（请求头）以及接口字段
-2. **send 发送请求**：`send LoginAPI D001` → 从 `LoginAPI` 模型获取请求方式和 URL，从逻辑表 `LoginAPI` 取值（来源为 `data.sqlite`），发送 HTTP 请求
-3. **verify 验证响应**：`verify LoginAPI V001` → 从逻辑表 `LoginAPI_verify` 取期望值（来源为 `data.sqlite`），与 send 的响应比较
+2. **send 发送请求**：`send LoginAPI D001` → 从 `LoginAPI` 模型获取请求方式和 URL，从逻辑表 `LoginAPI` 取值（来源为 CSV 或 `data.sqlite`），发送 HTTP 请求
+3. **verify 验证响应**：`verify LoginAPI V001` → 从逻辑表 `LoginAPI_verify` 取期望值（来源为 CSV 或 `data.sqlite`），与 send 的响应比较
 
 **接口模型元素命名约定**：
 
@@ -1765,7 +1814,7 @@ INSERT INTO rs_field VALUES ('PayAPI', 'D001', 'txn_no', 'TXN${date(today, %Y%m%
 </model>
 ```
 
-**数据表（`data.sqlite` 中的 `LoginAPI` 表）**：
+**数据表（CSV 或 `data.sqlite` 中的 `LoginAPI` 表）**：
 
 ```xml
 <datatable name="LoginAPI">
@@ -1776,7 +1825,7 @@ INSERT INTO rs_field VALUES ('PayAPI', 'D001', 'txn_no', 'TXN${date(today, %Y%m%
 </datatable>
 ```
 
-**验证数据表（`data.sqlite` 中的 `LoginAPI_verify` 表）**：
+**验证数据表（CSV 或 `data.sqlite` 中的 `LoginAPI_verify` 表）**：
 
 ```xml
 <datatable name="LoginAPI_verify">
@@ -1824,7 +1873,7 @@ DB 用例格式：
 - **model 属性**：填写 `type="database"` 的模型名（如 `QuerySQL`）
 - **data 属性**：填写该模型对应逻辑表中的 DataID（如 `Q001`）
 - 数据行可通过 `query` 字段引用模型内定义的 query，也可以通过 `sql` 字段直接提供 SQL
-- 数据源为 `data.sqlite`
+- 数据源为 CSV 或 `data.sqlite`
 
 ### 8.5 高级关键字
 
@@ -1970,7 +2019,8 @@ rodski-demo/demosite/full/
 │   └── demo_case.xml
 ├── data/
 │   ├── globalvalue.xml
-│   └── data.sqlite
+│   ├── _tables.csv + Login.csv  (CSV 格式，推荐)
+│   └── data.sqlite  (旧格式，二选一)
 ├── fun/
 └── result/
 ```
@@ -2013,11 +2063,11 @@ rodski-demo/demosite/full/
 </globalvalue>
 ```
 
-### 9.4 data.sqlite（数据表）
+### 9.4 数据表（CSV 或 data.sqlite）
 
-所有测试数据（输入表和验证表）均存储在 `data/data.sqlite` 中。输入表 `table_kind='data'`，验证表 `table_kind='verify'`。
+所有测试数据（输入表和验证表）存储在当前模块的数据格式中（推荐 CSV：`data/_tables.csv` + `data/<表名>.csv`；旧格式 `data/data.sqlite`；同一模块二选一）。输入表 `table_kind='data'`，验证表 `table_kind='verify'`。
 
-迁移命令：`rodski data import <module>`
+CSV 示例见 §5.2 方式二；旧格式迁移命令 `rodski data import <module>`，格式互转 `rodski data convert <module> --to csv|sqlite`。
 
 ### 9.6 demo_case.xml（用例）
 
@@ -2478,7 +2528,7 @@ case XML 中 <case execute="否">（最高，硬关闭）
 | 角色 | 写什么 |
 |------|-------|
 | 用例 XML | 流程 + **基础 DataID**（照常写，单独运行时就用它们） |
-| 数据驱动表（`data.sqlite`，`table_kind='driver'`） | 每行一个实例；每列 `表名.基础DataID`；单元格写替换后的 DataID 或 `BLANK` |
+| 数据驱动表（CSV `<表名>.csv` 或 `data.sqlite` 中 `table_kind='driver'`） | 每行一个实例（CSV 下行顺序即实例顺序）；每列 `表名.基础DataID`；单元格写替换后的 DataID 或 `BLANK` |
 | 计划 XML | `<case file="..." id="..." data_driven="驱动表名"/>`，只写表名 |
 
 **示例**
@@ -2731,7 +2781,7 @@ v8.3.0 的 `roam_summary` 出现在结果字典和 JSON 输出中，包含 `base
 <test_step action="type" model="LoginPage" data="L001"/>
 ```
 
-**data.sqlite 中的 LoginPage 表**：
+**数据表（CSV 或 `data.sqlite`）中的 LoginPage 表**：
 ```xml
 <row id="L001">
   <field name="username">admin</field>
@@ -3138,7 +3188,7 @@ v7.3.0 补全了 iOS 原生自动化支持。核心原则：
 
 - **关键字层平台无关**：`type / verify / navigate / wait / close` 在 iOS 上与 Android 语义完全一致
 - **平台差异只在 model.xml 中**：通过 `driver_type="mobile"` + 定位器 `platform` 属性区分
-- **数据层完全复用**：`data.sqlite` 与平台无关，Android/iOS 共用同一份数据
+- **数据层完全复用**：数据表（CSV 或 `data.sqlite`）与平台无关，Android/iOS 共用同一份数据
 
 ### 15.2 driver_type="mobile"
 
@@ -3438,7 +3488,7 @@ Return 引用只应写在**数据表 XML 的 field 值中**，不要直接写在
 |------|------|------|
 | 业务模型 | `business/*.xml` | 节点、条件边、合法业务流（路径） |
 | 执行模型 | `model/model.xml` | 节点步骤引用的 UI / 接口 / DB 模型（与普通 Case 相同） |
-| 数据 | `data/data.sqlite` | 业务输入表 `<业务模型id>`、期望表 `<业务模型id>_verify` |
+| 数据 | `data/` 下的 CSV 或 `data/data.sqlite` | 业务输入表 `<业务模型id>`、期望表 `<业务模型id>_verify` |
 | Case | `case/*.xml` | 测试意图：选哪条 flow、用哪行输入、对照哪行期望 |
 
 ### 17.2 目录
@@ -3559,7 +3609,7 @@ product/{项目}/{模块}/
 - `flow` 只是**测试目标和断言**，不会强制选边或跳过节点；实际路径由输入数据和真实业务结果决定
 - 以下任一情况 `business_call` 失败，Case 随之失败：实际路径 ≠ flow 路径；Verify 字段不一致；边条件未唯一命中；节点步骤执行失败
 - 一个 Case 通常只验证一条 flow；覆盖多条路径请写多个 Case（如成功 / 凭据错误 / 账号锁定各一个）
-- 只有 `<business_call>`、没有直接浏览器 `<test_step>` 的用例，按所引用业务模型节点里的步骤决定是否启用浏览器（v11.15.2 修复）：业务模型含 UI 步骤（`navigate` 到网页 / `type` / `verify` 等）启用浏览器；只含接口 `send` / 数据库 `DB` 或移动端 / 桌面端 / gui_agent 步骤时不启用。`navigate` 到 `app://android|ios|harmony` 的移动端 App URI 不启用浏览器
+- 只有 `<business_call>`、没有直接浏览器 `<test_step>` 的用例，按所引用业务模型节点里的步骤决定是否启用浏览器（v11.16.0 修复）：业务模型含 UI 步骤（`navigate` 到网页 / `type` / `verify` 等）启用浏览器；只含接口 `send` / 数据库 `DB` 或移动端 / 桌面端 / gui_agent 步骤时不启用。`navigate` 到 `app://android|ios|harmony` 的移动端 App URI 不启用浏览器
 
 ### 17.8 结果与覆盖率
 
@@ -3584,7 +3634,7 @@ rodski business debug     <module> --id login_flow --flow F_LOGIN_SUCCESS \
 1. 先画业务图：入口 → 动作节点 → 判定点 → 各终点，确认每个分支的判定字段来自真实响应
 2. 写 `business/business.xml`，为每条合法路径定义 flow（至少一条 `basic`）
 3. 运行 `rodski business validate`，再用 `graph --format mermaid` 目视检查
-4. 在 `data.sqlite` 建 `B` / `B_verify` 表，按 flow 准备成对的 DataID
+4. 在数据表（CSV 或 `data.sqlite`）建 `B` / `B_verify` 表，按 flow 准备成对的 DataID
 5. 每条 flow 写一个 Case 的 `<business_call>`，运行后用 `business coverage` 检查覆盖
 
 ---

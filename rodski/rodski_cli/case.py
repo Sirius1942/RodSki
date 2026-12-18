@@ -159,17 +159,16 @@ def _load_model_types(module_path: Path) -> Dict[str, str]:
 
 
 def _load_data_tables(module_path: Path) -> Dict[str, Dict[str, Dict[str, str]]]:
-    sqlite_file = module_path / "data" / "data.sqlite"
-    if not sqlite_file.is_file():
-        return {}
     try:
-        from rodski.core.sqlite_data_source import SQLiteDataSource
+        from rodski.core.data_format import make_data_source
 
-        ds = SQLiteDataSource(str(sqlite_file))
+        source = make_data_source(module_path)
+        if source is None:
+            return {}
         try:
-            return ds.load_tables()
+            return source.load_tables()
         finally:
-            ds.close()
+            source.close()
     except Exception:
         return {}
 

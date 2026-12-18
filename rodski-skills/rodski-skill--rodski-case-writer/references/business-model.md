@@ -13,7 +13,7 @@
 |---|---|---|
 | `business/*.xml` | 节点、节点步骤、条件边、flow 路径 | 字段定义、账号密码、URL、端口 |
 | `model/model.xml` | 节点步骤引用的 UI/接口/DB 模型 | 业务分支 |
-| `data/data.sqlite` | 表 `B`（输入）和 `B_verify`（期望，可含 `expected_path`） | 业务专用元表、flow 表 |
+| 数据表（CSV 或 `data/data.sqlite`） | 表 `B`（输入）和 `B_verify`（期望，可含 `expected_path`） | 业务专用元表、flow 表 |
 | `case/*.xml` | `<business_call ref flow input expect>` | 边条件、路径控制 |
 
 `B` 即 `business_model@id`。
@@ -27,7 +27,7 @@
    - 多条出边时每条都写 `condition`，互斥且覆盖全部可能结果；条件变量写 `${Business.Actual.<字段>}`。
    - 每条合法路径一个 `<flow>`，至少一条 `type="basic"`，其余用 `alternative` / `exception` / `boundary`；`path` 用 `&gt;` 连接节点 ID，从入口到终点。
 4. 校验：`rodski business validate <module> --id <B>`。
-5. 数据：用 `rodski data` 命令在 `data.sqlite` 建 `B`、`B_verify` 两张普通表；每条 flow 准备一对 DataID（建议输入/期望同名）。`B_verify` 中每个字段都会与实际输出比较，`expected_path` 与实际路径比较。
+5. 数据：用 `rodski data` 命令在数据表（CSV 或 `data.sqlite`）建 `B`、`B_verify` 两张普通表；每条 flow 准备一对 DataID（建议输入/期望同名）。`B_verify` 中每个字段都会与实际输出比较，`expected_path` 与实际路径比较。
 6. Case：每条 flow 一个 Case：
 
 ```xml

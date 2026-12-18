@@ -108,7 +108,9 @@ for result in root.iter("result"):
 | `rodski run <path> [--output-format json]` | 执行测试 | JSON 结构化结果 |
 | `rodski run <path> --dry-run` | 干跑验证（不执行） | 验证结果 |
 | `xmllint --noout --schema rodski/schemas/case.xsd <case.xml>` | 用 XSD 校验单个 XML（model / plan / business / globalvalue 换成对应的 `*.xsd`）；rodski 没有顶层 `validate` 子命令 | 校验结果 |
-| `rodski data validate <module> [--orphans]` | 校验 `data.sqlite` 数据层；`--orphans` 额外检查未被引用的逻辑表与 DataID | 文本 |
+| `rodski data validate <module> [--orphans]` | 校验数据层（CSV 或 `data.sqlite`，混用报 `data_format_mixed`；CSV 空单元格给 `empty_cell` 警告）；`--orphans` 额外检查未被引用的逻辑表与 DataID | 文本 |
+| `rodski data format <module> [--json]` | 输出模块数据表格式 `csv` / `sqlite` / `none` / `mixed`（v11.16.0） | 文本 / JSON |
+| `rodski data convert <module> --to csv\|sqlite [--check] [--keep-source] [--json]` | 两种格式无损互转；`--check` 只做往返校验不写文件；默认成功后删除原格式；退出码 0/1/2（v11.16.0） | 文本 / JSON |
 | `rodski plan validate [plan_id]` | 校验 `plan/*.xml`；须在模块目录下执行 | 文本 |
 | `rodski business validate <module> [--id REF]` | 校验 `business/*.xml` 业务模型 | 文本 |
 | `rodski model lint <module>` | 检查未使用 / 未定义的模型。注意 `rodski model validate <name>` 只校验 `models/*.json` 轻量模型，不校验 `model/model.xml` | 文本 |
@@ -123,7 +125,7 @@ for result in root.iter("result"):
 | `rodski run @plan_id --suite ID[,ID] [--expect-digest D]` | 只执行指定测试套；digest 与当前编译结果不一致时在副作用前报错（v11.11.0） | 同 `rodski run` |
 | `rodski run <path> --session-mode isolated\|shared_browser\|shared_session` | 浏览器会话复用方式（v11.6.0，覆盖 `DefaultValue.SessionMode`） | 同 `rodski run` |
 | `rodski run <path> --evidence full\|concise` | 截图证据模式；`concise` 只保留失败截图，录像不变（v11.6.0） | 同 `rodski run` |
-| `rodski data set <module> <table> <data_id> field=value ...` | 直接修改 `data.sqlite` 中的数据行（另有 `add-row` / `delete-row`，v11.6.0） | 文本 |
+| `rodski data set <module> <table> <data_id> field=value ...` | 直接修改当前格式数据表中的数据行（CSV 下改写对应 CSV 文件、保持行顺序；另有 `add-row` / `delete-row`，v11.6.0） | 文本 |
 | `rodski data add-row <module> <table> <data_id> field=value ... [--remark 备注]` | 向已存在的逻辑表新增一行，必须给出完整字段集合 | 文本 |
 | `rodski run <path> --trace` | 额外导出 `trace.json`（run / case / keyword 三层 span，含耗时、重试指标）；`rodski roam` 同样支持 | 同 `rodski run` + `trace.json` |
 | `rodski run <path> --cdp <endpoint>` | 附加到已启动的远程调试浏览器（如 `--cdp :9222` 或 `http://127.0.0.1:9222`），复用其页面与登录态；仅 Web 用例生效，附加时 `--headless` / `--browser` 不生效（暂停接管工作流） | 同 `rodski run` |
@@ -156,7 +158,7 @@ for result in root.iter("result"):
 所有输入均为 XML 文件或 SQLite 数据库：
 - `case/**/*.xml` — 用例定义（支持任意多级子目录，递归发现，v11.5.0 起）
 - `model/model.xml` — 元素模型（唯一定位器格式：`<location type="...">值</location>`）
-- `data/data.sqlite` — 测试数据（唯一数据文件）
+- `data/_tables.csv` + `data/<表名>.csv`（CSV，推荐）或 `data/data.sqlite`（旧格式）— 测试数据（按模块二选一，不得混用）
 - `data/globalvalue.xml` — 全局变量
 
 ### 唯一输出格式
@@ -282,9 +284,9 @@ def generate_case_xml(case_id, title, steps):
     return xml
 ```
 
-### 3.3 测试数据（data.sqlite）
+### 3.3 测试数据（CSV 或 data.sqlite）
 
-测试数据只能写入 `data/data.sqlite`（`data.xml` / `data_verify.xml` 已废弃，存在即运行报错）。`rodski init` 会创建空库；`rodski data add-row` 只能向已存在的逻辑表加行，所以新表先按 GUIDE §5.2 方式二注册表与字段，再用 CLI 写行：
+测试数据写入当前模块的数据格式文件（推荐 CSV：`data/_tables.csv` + `data/<表名>.csv`；旧格式 `data/data.sqlite`；同一模块二选一，不能混用；`data.xml` / `data_verify.xml` 已废弃，存在即运行报错）。`rodski init` 默认创建 `data/_tables.csv`；`rodski data add-row` 只能向已存在的逻辑表加行，所以新表先在 `_tables.csv` 与 `<表名>.csv` 注册表与字段（或 `rodski data convert --to sqlite` 后按下面 Python 示例写 SQLite），再用 CLI 写行：
 
 ```python
 import sqlite3
@@ -348,7 +350,7 @@ Return 引用用于在步骤间传递数据。
 | `${Return[-2]}` | 上上步返回值 |
 | `${Return[0]}` | 第一步返回值 |
 
-**关键规则**：Return 引用 **只能写在数据表（`data.sqlite`）的字段值中**，不能写在 Case XML 的 `data` 属性。下例用 XML 形式示意数据表字段。
+**关键规则**：Return 引用 **只能写在数据表（CSV 或 `data.sqlite`）的字段值中**，不能写在 Case XML 的 `data` 属性。下例用 XML 形式示意数据表字段。
 
 ```xml
 <!-- ✅ 正确：Return 在数据表 field 中 -->
@@ -389,11 +391,11 @@ Agent 生成用例 XML 时，**步骤间数据传递优先使用 `set`/`get` 命
   <test_step action="send" model="LoginAPI" data="D001"/>
   <test_step action="set" model="" data="auth_token=${Return[-1].token}"/>
 
-  <!-- 2. 使用 token 创建订单（${auth_token} 在 data.sqlite 中引用） -->
+  <!-- 2. 使用 token 创建订单（${auth_token} 在数据表中引用） -->
   <test_step action="send" model="OrderAPI" data="D001"/>
   <test_step action="set" model="" data="order_id=${Return[-1].orderId}"/>
 
-  <!-- 3. 查询并验证订单（${order_id} 在 data.sqlite 中引用） -->
+  <!-- 3. 查询并验证订单（${order_id} 在数据表中引用） -->
   <test_step action="send" model="QueryOrderAPI" data="D001"/>
   <test_step action="verify" model="QueryOrderAPI" data="V001"/>
 </test_case>
@@ -480,7 +482,7 @@ Case XML 写法：
 <test_step action="verify" model="LoginAPI" data="V001"/>
 ```
 
-验证数据写在 `data.sqlite` 的逻辑表 `LoginAPI_verify` 中（下例用 XML 形式示意表内容）：
+验证数据写在数据表（CSV 的 `LoginAPI_verify.csv` 或 `data.sqlite`）的逻辑表 `LoginAPI_verify` 中（下例用 XML 形式示意表内容）：
 
 ```xml
 <datatable name="LoginAPI_verify">
@@ -516,7 +518,7 @@ Case XML 写法：
 </model>
 ```
 
-SQL 数据表 `QuerySQL`（`data.sqlite`，下例用 XML 形式示意；同表所有行字段集合一致，不用的填 `BLANK`）：
+SQL 数据表 `QuerySQL`（CSV 的 `QuerySQL.csv` 或 `data.sqlite`，下例用 XML 形式示意；同表所有行字段集合一致，不用的填 `BLANK`）：
 
 ```xml
 <datatable name="QuerySQL">
@@ -539,12 +541,12 @@ SQL 数据表 `QuerySQL`（`data.sqlite`，下例用 XML 形式示意；同表�
 
 ### 4.7 verify 与 _verify 表名推导
 
-`verify` 关键字的 data 属性 **只写 DataID**，框架自动从 `data.sqlite` 的逻辑表 `{模型名}_verify` 查找验证数据。
+`verify` 关键字的 data 属性 **只写 DataID**，框架自动从数据表（CSV 或 `data.sqlite`）的逻辑表 `{模型名}_verify` 查找验证数据。
 
 ```xml
 <!-- Case XML -->
 <test_step action="verify" model="Login" data="V001"/>
-<!-- 框架自动读取 data.sqlite 中逻辑表 Login_verify 的 V001 行 -->
+<!-- 框架自动读取数据表中逻辑表 Login_verify 的 V001 行 -->
 ```
 
 **Agent 生成断言时的优先级（v11.6.0）**：
@@ -743,7 +745,7 @@ page_elements = agent.explore("https://example.com/login")
 # 2. 生成模型（写入 model/model.xml）
 generate_model_xml(".", "LoginPage", page_elements)
 
-# 3. 写入测试数据（data/data.sqlite）
+# 3. 写入测试数据（CSV 或 data/data.sqlite，按模块二选一）
 write_data_rows(".", "LoginPage", ["username", "password", "loginBtn", "welcomeMsg"], [
     {"id": "L001", "fields": {"username": "admin", "password": "123", "loginBtn": "click", "welcomeMsg": "BLANK"}}
 ])
@@ -835,7 +837,7 @@ rodski-agent narrate \
 输出文件写入 `{项目根}/narrative/{用例ID}_{标题}.md`。
 
 **工作原理**：
-1. 解析 case XML + model.xml + data.sqlite（无 data.sqlite 时回退读取旧的 data.xml），将引用替换为实际值
+1. 解析 case XML + model.xml + 数据表（CSV 或 data.sqlite；无数据表时回退读取旧的 data.xml），将引用替换为实际值
 2. 可选：从执行日志提取运行时数据（SQL 语句、返回值）
 3. 调用 LLM 理解业务意图，生成自然语言 Markdown
 

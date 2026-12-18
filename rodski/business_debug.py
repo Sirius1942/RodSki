@@ -80,22 +80,32 @@ class BusinessDebugSession:
         self.keyword_engine = None
 
         data_dir = self.module_dir / "data"
-        sqlite_file = data_dir / "data.sqlite"
         if not data_dir.is_dir():
             raise BusinessDebugError(f"数据目录不存在: {data_dir}")
-        if not sqlite_file.is_file():
-            raise BusinessDebugError(f"SQLite 数据库不存在: {sqlite_file}")
+        if __package__ in (None, ""):
+            from rodski.core.data_format import detect_data_format  # type: ignore
+            from rodski.core.exceptions import DataFormatMixedError  # type: ignore
+        else:
+            from .core.data_format import detect_data_format
+            from .core.exceptions import DataFormatMixedError
+        fmt = detect_data_format(self.module_dir)
+        if fmt == "mixed":
+            raise BusinessDebugError(str(DataFormatMixedError(self.module_dir).message))
+        if fmt == "none":
+            raise BusinessDebugError(
+                f"数据文件不存在: {data_dir / 'data.sqlite'}（也没有 data/_tables.csv）"
+            )
 
         manager = DataTableParser(str(data_dir))
         manager.parse_all_tables()
-        if manager._sqlite_source is None:  # pragma: no cover - guarded above
-            raise BusinessDebugError(f"无法打开 SQLite 数据库: {sqlite_file}")
+        if manager.data_source is None:  # pragma: no cover - guarded above
+            raise BusinessDebugError(f"无法打开数据文件: {data_dir}")
 
         # Keep the DataTableParser facade, including its schema validation, but
         # isolate all runtime projections from the ordinary source tables.
         manager.tables = copy.deepcopy(manager.tables)
         self.data_manager = manager
-        self.data_source = manager._sqlite_source
+        self.data_source = manager.data_source
 
     def _ensure_keyword_engine(self):
         if self.keyword_engine is not None:

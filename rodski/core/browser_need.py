@@ -1,4 +1,4 @@
-"""浏览器需求判定（v11.15.2 修复：`rodski run` 的 business_call 浏览器判定）
+"""浏览器需求判定（v11.16.0 修复：`rodski run` 的 business_call 浏览器判定）
 
 全框架唯一的“这个用例 / 这批用例是否需要 Web 浏览器驱动”判定，`rodski_cli/run.py` 与旧入口
 `ski_run.py` 都调用这里，避免两处分叉。

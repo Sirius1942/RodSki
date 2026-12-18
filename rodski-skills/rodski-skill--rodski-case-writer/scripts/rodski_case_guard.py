@@ -497,12 +497,53 @@ def collect_module_globalvalues(module: Path) -> set[tuple[str, str]]:
 GLOBALVALUE_REF = re.compile(r"^GlobalValue\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$")
 
 
-def collect_module_datatables(module: Path) -> dict[str, dict[str, object]] | None:
-    """读取 data.sqlite，返回 {table_name: {model_name, kind, rows:set}}。
+def _collect_csv_datatables(data_dir: Path) -> dict[str, dict[str, object]] | None:
+    """读取 CSV 数据表（data/_tables.csv + <表名>.csv），返回 {table_name: {model_name, kind, rows:set}}。
 
-    缺库或读失败返回 None（调用方据此跳过 DataID 校验，不误报）。
+    v11.16.0（SSPEC-019 C-1）：与 data.sqlite 返回结构相同；读失败返回 None（不误报）。
     """
-    db = module / "data" / "data.sqlite"
+    import csv
+
+    tables_file = data_dir / "_tables.csv"
+    if not tables_file.is_file():
+        return None
+    tables: dict[str, dict[str, object]] = {}
+    try:
+        with open(tables_file, "r", encoding="utf-8-sig", newline="") as f:
+            meta_rows = list(csv.reader(f))
+    except (OSError, csv.Error, UnicodeDecodeError):
+        return None
+    for row in meta_rows[1:]:
+        if len(row) < 3 or not row[0]:
+            continue
+        name, kind, model_name = row[0], row[1], row[2]
+        tables[name] = {"model_name": model_name, "kind": kind, "rows": set()}
+        path = data_dir / f"{name}.csv"
+        if not path.is_file():
+            continue
+        try:
+            with open(path, "r", encoding="utf-8-sig", newline="") as f:
+                for data_row in list(csv.reader(f))[1:]:
+                    if data_row and data_row[0]:
+                        tables[name]["rows"].add(data_row[0])  # type: ignore[union-attr]
+        except (OSError, csv.Error, UnicodeDecodeError):
+            continue
+    return tables
+
+
+def collect_module_datatables(module: Path) -> dict[str, dict[str, object]] | None:
+    """读取数据表（CSV 优先；没有 CSV 时读 data.sqlite），返回 {table_name: {model_name, kind, rows:set}}。
+
+    缺数据文件或读失败返回 None（调用方据此跳过 DataID 校验，不误报）。
+    混用（_tables.csv 与 data.sqlite 同时存在）同样返回 None（由 rodski run / data validate 报 data_format_mixed）。
+    """
+    data_dir = module / "data"
+    tables_file = data_dir / "_tables.csv"
+    db = data_dir / "data.sqlite"
+    if tables_file.is_file() and db.is_file():
+        return None
+    if tables_file.is_file():
+        return _collect_csv_datatables(data_dir)
     if not db.exists():
         return None
     try:
@@ -636,7 +677,7 @@ def check_cross_references(
                 "FAIL",
                 case_path,
                 repo,
-                f"action={action} model={model} data={data!r}：data.sqlite 中没有匹配的数据表。",
+                f"action={action} model={model} data={data!r}：数据表中没有匹配的数据表（data.csv/data.sqlite）。",
             )
         elif not any(data in tables[name]["rows"] for name in candidates):  # type: ignore[operator]
             add(
@@ -665,9 +706,13 @@ def check_layout(targets: list[Path], repo: Path, issues: list[Issue]) -> None:
         if should_skip(module):
             continue
         if (module / "data" / "data.xml").exists() or (module / "data" / "data_verify.xml").exists():
-            add(issues, "FAIL", module, repo, "发现旧式 data.xml/data_verify.xml；请使用 data.sqlite。")
-        if not (module / "data" / "data.sqlite").exists():
-            add(issues, "WARN", module, repo, "该模块未找到 data/data.sqlite。")
+            add(issues, "FAIL", module, repo, "发现旧式 data.xml/data_verify.xml；请使用 CSV 数据表（data/_tables.csv + <表名>.csv）或 data.sqlite。")
+        has_csv = (module / "data" / "_tables.csv").exists()
+        has_sqlite = (module / "data" / "data.sqlite").exists()
+        if has_csv and has_sqlite:
+            add(issues, "FAIL", module, repo, "该模块同时存在 data/_tables.csv 和 data/data.sqlite（data_format_mixed），请删除其中一份。")
+        elif not has_csv and not has_sqlite:
+            add(issues, "WARN", module, repo, "该模块未找到数据表（data/_tables.csv 或 data/data.sqlite）。")
         if not (module / "data" / "globalvalue.xml").exists():
             add(issues, "WARN", module, repo, "该模块未找到 data/globalvalue.xml。")
 

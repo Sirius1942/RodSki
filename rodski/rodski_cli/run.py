@@ -85,7 +85,7 @@ def _resolve_globalvalue_for_browser_scan(module_dir: Path, value: str) -> str:
 def _needs_browser(case_path: Path, model_path: Optional[Path] = None) -> bool:
     """扫描 case XML（含 business_call 引用的业务模型），判断是否有需要浏览器的步骤。
 
-    v11.15.2：判定收敛到 core.browser_need.needs_browser（与 ski_run 共用同一实现）；
+    v11.16.0：判定收敛到 core.browser_need.needs_browser（与 ski_run 共用同一实现）；
     普通步骤与业务模型步骤都按 driver_type 跳过规则（interface / database / 移动端 / 桌面端 / gui_agent、
     无 model 的 navigate 到 app:// 移动 App 等）。
     """
@@ -621,6 +621,12 @@ def handle(args):
                 print(f"错误: --case-id 必须与单个用例文件路径一起使用（给定的是目录或非 XML 文件）", file=sys.stderr)
                 return 1
 
+    # v11.16.0（SSPEC-019 C-1）：同一模块 data/_tables.csv 与 data/data.sqlite 同时存在 → data_format_mixed
+    mixed_error = _precheck_data_format(module_dir)
+    if mixed_error:
+        print(f"错误: {mixed_error}", file=sys.stderr)
+        return 1
+
     # v11.11.0 测试套 / digest：同样先于任何副作用（CORE §7.9）
     suite_errors = _precheck_plan_suites(plan_path, module_dir, args)
     if suite_errors:
@@ -971,6 +977,22 @@ def _select_plan_for_suites(plan, cases, module_dir, suite_filter=None) -> Dict[
         for key in ("selected", "skipped", "stale_references"):
             selection[key] = [e for e in selection.get(key, []) or [] if e.get("suite") in wanted]
     return selection
+
+
+def _precheck_data_format(module_dir: Path):
+    """v11.16.0（SSPEC-019 C-1）：模块数据格式混用（_tables.csv + data.sqlite）时返回错误信息（data_format_mixed）。"""
+    try:
+        from ..core.data_format import detect_data_format
+        from ..core.exceptions import DataFormatMixedError
+    except ImportError:
+        from rodski.core.data_format import detect_data_format
+        from rodski.core.exceptions import DataFormatMixedError
+    try:
+        if detect_data_format(Path(module_dir)) == "mixed":
+            return str(DataFormatMixedError(module_dir).message)
+    except Exception:  # noqa: BLE001 - 探测本身失败交给后续步骤报错
+        return None
+    return None
 
 
 def _precheck_plan_suites(plan_path: Optional[Path], module_dir: Path, args) -> List[str]:
@@ -1958,7 +1980,7 @@ def _handle_load_run(plan_path: Path, module_dir: Path, args) -> int:
                 plan_path=plan_path,
                 case_paths=discover_case_files(module_dir / "case"),
                 model_path=module_dir / "model" / "model.xml",
-                data_path=module_dir / "data" / "data.sqlite",
+                data_path=module_dir / "data",
             )
         except Exception as e:
             print(f"警告: 预编译失败，继续执行: {e}", file=sys.stderr)

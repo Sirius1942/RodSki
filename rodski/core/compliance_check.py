@@ -95,14 +95,17 @@ def run_compliance_checks(
     loaded_tables = tables
     loaded_schemas = schemas
     sqlite_load_error: Optional[Exception] = None
+    data_format = "none"
     if module_dir and (loaded_tables is None or loaded_schemas is None):
-        sqlite_path = Path(module_dir) / "data" / "data.sqlite"
-        if sqlite_path.exists():
+        from .data_format import detect_data_format, make_data_source
+
+        module_path = Path(module_dir)
+        data_format = detect_data_format(module_path)
+        if data_format != "none":
             source = None
             try:
-                from .sqlite_data_source import SQLiteDataSource
-
-                source = SQLiteDataSource(str(sqlite_path))
+                # 混用（_tables.csv 与 data.sqlite 同时存在）在这里抛 DataFormatMixedError
+                source = make_data_source(module_path)
                 if loaded_tables is None:
                     loaded_tables = source.load_tables()
                 if loaded_schemas is None:
@@ -158,15 +161,16 @@ def run_compliance_checks(
         except Exception as e:  # noqa: BLE001
             report.add_failure("plan_selector_conflict", f"检查本身出错: {e}")
 
-    # 3. data.sqlite schema 一致性
+    # 3. 数据表 schema 一致性（data.sqlite 或 CSV，两种格式相同规则）
+    data_label = "CSV 数据表" if data_format == "csv" else "data.sqlite"
     if sqlite_load_error is not None:
-        report.add_failure("data_schema_consistency", f"读取 data.sqlite 失败: {sqlite_load_error}")
+        report.add_failure("data_schema_consistency", f"读取 {data_label} 失败: {sqlite_load_error}")
     elif loaded_tables is not None and loaded_schemas is not None:
         try:
             DataSchemaValidator.check_sqlite_schema(loaded_tables, loaded_schemas)
         except Exception as e:  # noqa: BLE001
             report.add_failure("data_schema_consistency",
-                               f"data.sqlite 数据行与表列定义不一致（表名即模型名）: {getattr(e, 'message', e)}")
+                               f"{data_label} 数据行与表列定义不一致（表名即模型名）: {getattr(e, 'message', e)}")
 
     # 4. 接口/DB _verify 表 Return[-1] 自引用扫描
     if model_load_error is not None:

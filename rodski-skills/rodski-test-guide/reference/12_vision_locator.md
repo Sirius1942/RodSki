@@ -54,7 +54,7 @@
 <test_step action="type" model="LoginPage" data="L001"/>
 ```
 
-**data.sqlite 中的 LoginPage 表**：
+**数据表（CSV 或 `data.sqlite`）中的 LoginPage 表**：
 ```xml
 <row id="L001">
   <field name="username">admin</field>

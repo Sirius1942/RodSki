@@ -321,9 +321,20 @@ class LoadCompiler:
                 h.update(Path(p).read_bytes())
 
         def _feed_mtime(p: Optional[Path]):
-            if p and Path(p).exists():
-                mtime = os.path.getmtime(str(p))
-                h.update(str(mtime).encode())
+            if not p or not Path(p).exists():
+                return
+            path = Path(p)
+            if path.is_dir():
+                # v11.16.0（SSPEC-019 C-1）：数据目录可能是 CSV（多文件）或 SQLite
+                try:
+                    from ..core.data_format import data_fingerprint
+                except ImportError:
+                    from rodski.core.data_format import data_fingerprint  # type: ignore
+                fmt, fp = data_fingerprint(path.parent if path.name == "data" else path)
+                h.update(f"{fmt}:{fp}".encode())
+                return
+            mtime = os.path.getmtime(str(path))
+            h.update(str(mtime).encode())
 
         _feed_file(plan_path)
         for cp in (case_paths or []):

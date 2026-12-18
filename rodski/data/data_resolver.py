@@ -123,7 +123,7 @@ class DataResolver:
         **数据生成类内置函数禁止**（`random` / `date` / `timestamp*`）—— 每次求值
         都不同。写在 Case XML 里会让用例不可复现：loop 每轮重新解析、失败重跑
         重新解析，两次跑出的值不一样；而 result.xml 不记录解析后的值，事后无从
-        对账。它们只能写在 data.sqlite 字段值中（数据行本就是"执行时现取"的语义）。
+        对账。它们只能写在 data.sqlite 或 CSV 数据表的字段值中（数据行本就是"执行时现取"的语义）。
 
         见 CORE_DESIGN_CONSTRAINTS.md §4.4.6 规则 5。
         """
@@ -221,7 +221,7 @@ class DataResolver:
             func_name = match.group(1)
             if is_nondeterministic(func_name):
                 raise ValueError(
-                    f"内置函数 ${{{func_name}(...)}} 只能写在 data.sqlite 字段值中，"
+                    f"内置函数 ${{{func_name}(...)}} 只能写在 data.sqlite 或 CSV 数据表的字段值中，"
                     f"不能写在 Case XML data 属性中"
                 )
 

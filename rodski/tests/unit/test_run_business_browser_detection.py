@@ -1,4 +1,4 @@
-"""rodski run / dry-run / plan / 目录路径：business_call 引用的业务模型浏览器判定（v11.15.2 修复）。
+"""rodski run / dry-run / plan / 目录路径：business_call 引用的业务模型浏览器判定（v11.16.0 修复）。
 
 回归背景：`rodski run <用例>` 用的 `rodski_cli.run._needs_browser` 只扫 `test_step`，不看
 `business_call` 引用的业务模型；只有 `ski_run._needs_browser` 处理了业务模型。纯业务调用

@@ -32,7 +32,7 @@ rodski/
 │   ├── task_executor.py     # 任务执行器 - 步骤执行与重试（parallel_executor 使用）
 │   ├── parallel_executor.py # 并发执行器 - 多线程执行
 │   ├── case_parser.py       # 用例解析器 - Case Sheet解析
-│   ├── data_table_parser.py # 数据表解析器 - data.sqlite
+│   ├── data_table_parser.py # 数据表解析器 - CSV / data.sqlite
 │   ├── model_parser.py      # 模型解析器 - XML元素定位
 │   ├── global_value_parser.py # 全局变量解析器
 │   ├── result_writer.py     # 结果回写器 - 测试结果回填
@@ -252,7 +252,7 @@ rodski/
 │  └─────────────────────────────────────────────────────────────────────┘   │
 │                                                                             │
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │            data/data.sqlite (数据表，下面以 XML 形式示意内容)           │   │
+│  │        data/_tables.csv + <表名>.csv 或 data.sqlite (下面以 XML 示意)      │   │
 │  │  <datatable name="Login">                                           │   │
 │  │    <row id="L001" remark="正常登录">                                 │   │
 │  │      <field name="username">admin</field>                           │   │
@@ -484,7 +484,7 @@ rodski/
 
 ### 6.5 DataTableParser (数据表解析器)
 ```python
-职责: 读取 data/data.sqlite 中的逻辑表（data.xml 已废弃，存在即报错）
+职责: 读取数据表（CSV `data/_tables.csv` + `<表名>.csv` 或 `data.sqlite`；混用报 data_format_mixed；data.xml 已废弃，存在即报错）
 位置: core/data_table_parser.py
 
 功能:
@@ -618,7 +618,7 @@ executor = SKIExecutor(
 }
 ```
 
-`on_run_start` 还内置了目录结构、`@plan_id`/selector 互斥、`data.sqlite` schema 一致性、接口/DB `_verify` 表 `${Return[-1]}` 自引用四类合规检查（`core/compliance_check.py`），检查失败默认阻止执行，可用 `--force-compliance` 显式跳过（目录结构缺失除外），跳过会记录到日志留痕。
+`on_run_start` 还内置了目录结构、`@plan_id`/selector 互斥、数据表（CSV / `data.sqlite`）schema 一致性、接口/DB `_verify` 表 `${Return[-1]}` 自引用四类合规检查（`core/compliance_check.py`），检查失败默认阻止执行，可用 `--force-compliance` 显式跳过（目录结构缺失除外），跳过会记录到日志留痕。
 
 `on_case_failure` 挂载点同时用于接入 `DiagnosisEngine`：配置 `SKIExecutor(diagnosis_engine=...)` 后，case 失败时自动生成诊断报告并写入 `report_collector`。
 

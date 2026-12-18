@@ -53,7 +53,7 @@ def test_business_call_interface_only_model_does_not_need_browser(tmp_path):
 
 @pytest.mark.parametrize("action", ["navigate", "click"])
 def test_business_call_browser_action_with_interface_model_skipped(tmp_path, action):
-    """v11.15.2：统一按 driver_type 跳过规则——接口 / 数据库 / 移动端 / 桌面端 / gui_agent 不启用浏览器。"""
+    """v11.16.0：统一按 driver_type 跳过规则——接口 / 数据库 / 移动端 / 桌面端 / gui_agent 不启用浏览器。"""
     case_path = _write_case_module(
         tmp_path,
         '<case><business_call ref="checkout" /></case>',
@@ -145,7 +145,7 @@ def test_ordinary_test_step_browser_detection_is_unchanged(tmp_path):
         '<models><model name="AccountAPI" type="interface" /></models>',
     )
 
-    # v11.15.2：统一按 driver_type 跳过规则——接口模型上的 navigate 不启用浏览器（与 rodski_cli.run 一致）。
+    # v11.16.0：统一按 driver_type 跳过规则——接口模型上的 navigate 不启用浏览器（与 rodski_cli.run 一致）。
     assert _needs_browser(case_path) is False
 
     ui_case = _write_case_module(

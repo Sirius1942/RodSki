@@ -12,7 +12,8 @@ rodski-demo/demosite/full/
 │   └── demo_case.xml
 ├── data/
 │   ├── globalvalue.xml
-│   └── data.sqlite
+│   ├── _tables.csv + Login.csv  (CSV 格式，推荐)
+│   └── data.sqlite  (旧格式，二选一)
 ├── fun/
 └── result/
 ```
@@ -55,11 +56,11 @@ rodski-demo/demosite/full/
 </globalvalue>
 ```
 
-### 9.4 data.sqlite（数据表）
+### 9.4 数据表（CSV 或 data.sqlite）
 
-所有测试数据（输入表和验证表）均存储在 `data/data.sqlite` 中。输入表 `table_kind='data'`，验证表 `table_kind='verify'`。
+所有测试数据（输入表和验证表）存储在当前模块的数据格式中（推荐 CSV：`data/_tables.csv` + `data/<表名>.csv`；旧格式 `data/data.sqlite`；同一模块二选一）。输入表 `table_kind='data'`，验证表 `table_kind='verify'`。
 
-迁移命令：`rodski data import <module>`
+CSV 示例见 §5.2 方式二；旧格式迁移命令 `rodski data import <module>`，格式互转 `rodski data convert <module> --to csv|sqlite`。
 
 ### 9.6 demo_case.xml（用例）
 
