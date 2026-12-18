@@ -1,9 +1,9 @@
 # Changelog
 
 
-## [11.16.0] - 未发布（草稿，待 Owner 确认发布）
+## [11.16.0] - 2026-12-18
 
-> 对应 rodski-solution SSPEC-019《Git 作为用例真源》C-1 / C-2（Confirmed），需求见 `.pb/requirements/REQ-020-csv-datatable.md`、迭代 `.pb/iterations/iteration-74/PLAN.md`。版本号建议 11.16.0（MINOR：新增数据表存储格式与 CLI 子命令；`data.sqlite` 旧模块行为不变，17 个关键字与 `case.xsd` / `model.xsd` / `result.xsd` 不变）。不打 tag、不发布。
+> 对应 rodski-solution SSPEC-019《Git 作为用例真源》C-1 / C-2（Confirmed），需求见 `.pb/requirements/REQ-020-csv-datatable.md`、迭代 `.pb/iterations/iteration-74/PLAN.md`。MINOR：新增数据表存储格式与 CLI 子命令；`data.sqlite` 旧模块行为不变，17 个关键字与 `case.xsd` / `model.xsd` / `result.xsd` 不变。
 
 ### Added：数据表 CSV 格式（C-1）
 
